@@ -1,0 +1,8 @@
+# Baseline: TriAttention, per-head eviction to a budget of 4,096 tokens.
+# bench.py replaces __CALIB__ with the calibration-artifact root and __MODEL__ with the model key.
+kv_cache_compression_config:
+  algorithm: triattention
+  eviction_mode: per_head
+  budget: 4096
+  beta: 128
+  calibration_path: __CALIB__/calib/__MODEL__.pt

@@ -232,6 +232,54 @@ def test_select_non_mla_fmha_preserves_registry_order() -> None:
     assert events == [("support", "non-phased", None)]
 
 
+def test_select_non_mla_fmha_keeps_earlier_context_only_library_in_mixed_batches() -> None:
+    """A registered-first context-only library (e.g. a sparse-prefill library) keeps the
+    context phase of a mixed batch; a later library that would take the whole batch serves
+    the generation phase instead."""
+    events: list[tuple] = []
+    attn, manager = _make_manager()
+    context_fmha = FakePhasedFmha(attn, {FmhaPhase.CONTEXT}, "context", events)
+    whole_fmha = FakePhasedFmha(
+        attn,
+        {None, FmhaPhase.CONTEXT, FmhaPhase.GENERATION},
+        "whole",
+        events,
+    )
+    manager.fmha_libs = [context_fmha, whole_fmha]
+
+    selected = manager.select(
+        attn,
+        torch.empty((2, 4)),
+        None,
+        None,
+        _make_metadata(num_contexts=1, num_generations=1, num_ctx_tokens=1),
+        AttentionForwardArgs(attention_input_type=AttentionInputType.mixed),
+    )
+
+    assert isinstance(selected, CombinedFmha)
+    assert selected._get_context_impl() is context_fmha
+    assert selected._get_generation_impl() is whole_fmha
+    assert events == [
+        ("support", "context", None),
+        ("support", "context", FmhaPhase.CONTEXT),
+        ("support", "context", FmhaPhase.GENERATION),
+        ("support", "whole", None),
+        ("support", "whole", FmhaPhase.GENERATION),
+    ]
+
+    # A context-only batch still goes to the context-only library alone.
+    events.clear()
+    selected = manager.select(
+        attn,
+        torch.empty((2, 4)),
+        None,
+        None,
+        _make_metadata(num_contexts=1, num_generations=0),
+        AttentionForwardArgs(attention_input_type=AttentionInputType.context_only),
+    )
+    assert selected is context_fmha
+
+
 @pytest.mark.parametrize(("lower_q_length", "upper_q_length"), [(3, 4), (7, 8)])
 @pytest.mark.parametrize("upper_first", [False, True])
 def test_fmha_cache_separates_generation_q_boundaries(

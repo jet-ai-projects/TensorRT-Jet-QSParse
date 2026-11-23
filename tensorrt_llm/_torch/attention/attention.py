@@ -1175,3 +1175,10 @@ class Attention(nn.Module):
         raise NotImplementedError(
             f"QK norm is not implemented for {self.__class__.__name__}. "
             "Please override the `apply_qk_norm` method in the subclass.")
+
+    def post_load_weights(self) -> None:
+        """After the checkpoint weights are loaded (``ModelLoader``'s post-load walk): a sparse-attention adapter may
+        transform this layer's projection weights (Jet-QSparse ``transform_fold``). No-op otherwise."""
+        hook = getattr(getattr(self, "sparse_attn_hooks", None), "post_load_weights", None)
+        if hook is not None:
+            hook(self)

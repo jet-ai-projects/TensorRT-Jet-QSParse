@@ -100,7 +100,7 @@ def _gqa_sparse_decode_kernel(
     stride_l_b,
     stride_l_h,
     stride_bt_b,
-    BLOCK_SIZE_K: tl.constexpr,  # == SPARSE_BLOCK_SIZE (128)
+    BLOCK_SIZE_K: tl.constexpr,  # the cache's page size (128 for MiniMax-M3, 32 for Quest)
     NUM_TOPK_CHUNKS: tl.constexpr,
     BLOCK_SIZE_H: tl.constexpr,
     BLOCK_SIZE_D: tl.constexpr,
@@ -320,10 +320,13 @@ def minimax_m3_sparse_attn_decode(
             f"total_q ({total_q}) must be batch ({int(seq_lens.shape[0])}) * "
             f"decode_query_len ({decode_query_len})."
         )
-    if int(k_paged.shape[2]) != SPARSE_BLOCK_SIZE:
+    # The kernel's BLOCK_SIZE_K is the cache's page size. MiniMax-M3 ships 128-token pages
+    # (SPARSE_BLOCK_SIZE); Quest runs on the engine's native 32-token pages because that is the
+    # only size with trtllm-gen dense kernels on sm_100. Any power of two the MMA accepts works.
+    page_size = int(k_paged.shape[2])
+    if page_size < 16 or page_size & (page_size - 1):
         raise ValueError(
-            f"MiniMax-M3 sparse decode requires page_size={SPARSE_BLOCK_SIZE}; "
-            f"got {int(k_paged.shape[2])}."
+            f"sparse decode requires a power-of-two page_size >= 16; got {page_size}."
         )
     if num_heads % num_kv_heads:
         # The kernel covers heads pid_kh * gqa_group_size + [0, group), so a
@@ -411,7 +414,7 @@ def minimax_m3_sparse_attn_decode(
         lse_partial.stride(1),
         lse_partial.stride(2),
         block_table.stride(0),
-        BLOCK_SIZE_K=SPARSE_BLOCK_SIZE,
+        BLOCK_SIZE_K=page_size,
         NUM_TOPK_CHUNKS=num_topk_chunks,
         USE_SCALE=use_scale,
         WIDEN_Q=widen_q,

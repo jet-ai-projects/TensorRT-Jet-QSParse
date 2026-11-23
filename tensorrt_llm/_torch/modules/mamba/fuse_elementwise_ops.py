@@ -49,7 +49,10 @@ def _extract_transpose_prefill_kernel(
     )
     data = tl.load(src_ptr + src_offsets, mask=mask, other=0.0)
 
-    dst_offsets = conv_offsets[:, None] * num_prefill_tokens + seq_offsets[None, :]
+    # int64 BEFORE the multiply: dst is [conv_dim, num_prefill_tokens], and a one-chunk prefill of
+    # Qwen3.8-27B's GDN layers (conv_dim 10240) passes 2**31 elements above 209,715 tokens -- the
+    # int32 product wrapped negative and the store hit an illegal address (262,144-token chunk).
+    dst_offsets = conv_offsets[:, None].to(tl.int64) * num_prefill_tokens + seq_offsets[None, :]
     tl.store(dst_ptr + dst_offsets, tl.trans(data), mask=conv_mask[:, None] & seq_mask[None, :])
 
 
@@ -145,11 +148,14 @@ def _fused_conv_output_transpose_kernel(
     dim_mask = dim_offsets < dim_size
 
     src_offset = tl.where(is_x, 0, tl.where(is_B, d_inner, d_inner + bc_size))
-    src_indices = (src_offset + dim_offsets[:, None]) * num_prefill_tokens + seq_offsets[None, :]
+    # int64 before the multiplies (same 2**31 overflow as _extract_transpose_prefill_kernel)
+    src_indices = (src_offset + dim_offsets[:, None]).to(tl.int64) * num_prefill_tokens + seq_offsets[
+        None, :
+    ]
     data = tl.load(src_ptr + src_indices, mask=dim_mask[:, None] & seq_mask[None, :], other=0.0)
 
     out_ptr = tl.where(is_x, out_x_ptr, tl.where(is_B, out_B_ptr, out_C_ptr))
-    dst_indices = seq_offsets[:, None] * dim_size + dim_offsets[None, :]
+    dst_indices = seq_offsets[:, None].to(tl.int64) * dim_size + dim_offsets[None, :]
     tl.store(out_ptr + dst_indices, tl.trans(data), mask=seq_mask[:, None] & dim_mask[None, :])
 
 

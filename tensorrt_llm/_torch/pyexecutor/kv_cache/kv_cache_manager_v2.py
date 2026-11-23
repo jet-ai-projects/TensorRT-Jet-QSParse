@@ -1202,6 +1202,11 @@ class KVCacheManagerV2(BaseResourceManager):
 
         # Set True by a compression manager; generation-step resize then leaves history untouched.
         self.kv_compression_manages_history: bool = False
+        # Set by a KV-cache compression manager that evicts prompt tokens (TriAttention
+        # evict_prompt): the cache's history marker must then never advance past a length the
+        # compaction may shrink below (the V2 backend forbids lowering it), so prefill leaves it
+        # at 0. Block reuse, the only consumer of the marker, is refused in that mode.
+        self.kv_compression_evicts_prompt: bool = False
         self.enable_swa_scratch_reuse = (
             kv_cache_config.enable_swa_scratch_reuse and not self.is_draft
         )
@@ -5473,6 +5478,9 @@ class KVCacheManagerV2(BaseResourceManager):
 
     def _resize_context_history(self, req: LlmRequest, kv_cache, history_length: int) -> None:
         """Advance a context cache's history marker, or raise."""
+        if getattr(self, "kv_compression_evicts_prompt", False):
+            # Prompt tokens are evictable: keep the marker at 0 (see __init__).
+            return
         if not kv_cache.resize(None, history_length):
             raise ValueError(
                 "Failed to resize history length of KV cache for request "

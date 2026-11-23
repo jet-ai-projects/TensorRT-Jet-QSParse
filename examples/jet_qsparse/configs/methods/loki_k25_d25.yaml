@@ -1,0 +1,7 @@
+# Baseline: Loki, top-k 25% of the keys, 25% of the dimensions.
+# bench.py replaces __CALIB__ with the calibration-artifact root and __MODEL__ with the model key.
+sparse_attention_config:
+  algorithm: loki
+  top_k_fraction: 0.25
+  reduced_dim_fraction: 0.25
+  calibration_file: __CALIB__/loki_calib/__MODEL__/loki_pca_selected.pt

@@ -238,12 +238,20 @@ class Qwen3_5MoeHfWeightMapper(Qwen3NextHfWeightMapper):
                     if weight_value.shape[-2] == 2 * config.moe_intermediate_size and (
                         weight_value.shape[-1] == config.hidden_size
                     ):
-                        weight_value = weight_value.transpose(-1, -2).contiguous()
+                        # Keep a transpose VIEW, not a copy. These stacked tensors
+                        # hold every expert in the layer ([E, ...]), and the MoE
+                        # loader below indexes initial_local_expert_ids before it
+                        # copies. Materialising here duplicates the whole layer's
+                        # experts on every rank first: for Qwen3.8-2.4T-A95B that is
+                        # 512 experts (48 GiB/layer) per rank to select 8, which the
+                        # host cannot absorb and Slurm reports as OOM.
+                        weight_value = weight_value.transpose(-1, -2)
                 elif weight_name == "down_proj" and weight_value.ndim == 3:
                     if weight_value.shape[-2] == config.hidden_size and (
                         weight_value.shape[-1] == config.moe_intermediate_size
                     ):
-                        weight_value = weight_value.transpose(-1, -2).contiguous()
+                        # View, not a copy -- see the gate_up_proj note above.
+                        weight_value = weight_value.transpose(-1, -2)
                 if uses_fused_expert_tensors:
                     new_weight_name = weight_name.replace("scale_inv", "weight_scale")
                 else:

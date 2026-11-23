@@ -148,6 +148,10 @@ _MLA_HOOK_MODULE_PATHS = {
 }
 _ATTENTION_HOOK_MODULE_PATHS = {
     "qsa": ".qsa.module",
+    "quest": ".quest.module",
+    "sparq": ".sparq.module",
+    "loki": ".loki.module",
+    "jqsparse": ".jqsparse.module",
     "rocket": ".rocket.module",
 }
 _MLA_HOOKS: dict[str, type[MLASparseHooks]] = {}

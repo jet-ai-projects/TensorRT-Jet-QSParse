@@ -1,0 +1,15 @@
+# Jet-QSparse, rho = 0.60: the tau / cap rule over the model's budget table.
+# The final method: NVFP4 KV cache, dense NVFP4 QK over every key, sparse PV; key mean (transform_file),
+# block 0 and the current block in bf16 (sink_current), FP8 prefill in dual mode, CuTe decode kernels.
+# bench.py replaces __CALIB__ with the calibration-artifact root and __MODEL__ with the model key.
+sparse_attention_config:
+  algorithm: jqsparse
+  decode: sparse
+  budget_file: __CALIB__/jqs_calib/__MODEL__/budget.json
+  rho: 0.60
+  transform_file: __CALIB__/qtransforms/__MODEL__/mean_sel.pt
+  bf16_blocks: sink_current
+  prefill: fp8
+  prefill_fp8_mode: dual
+  prefill_fp8_scales: __CALIB__/s3_impl/fp8_scales/v2/__MODEL__.json
+  decode_kernels: cute

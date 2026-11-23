@@ -210,8 +210,10 @@ For complete single-GPU and disaggregated-serving configurations, see the
 
 [TriAttention](https://arxiv.org/abs/2604.04921) (ICML 2026) periodically scores
 generation KV tokens, retains the most useful tokens, and physically compacts
-the cache. The prompt remains preserved, and the model's standard Attention
-implementation runs over the compacted cache.
+the cache. The prompt remains preserved by default (`evict_prompt=True` makes it
+evictable, as in the paper's long-context results), and the model's standard Attention
+implementation runs over the compacted cache. Full-RoPE, partial-RoPE and NoPE attention
+and hybrid (Mamba / GDN) models are covered; see the example for the two score kernels.
 
 TriAttention requires an offline calibration file. A minimal configuration is:
 
@@ -249,7 +251,7 @@ structures. Both share the same general platform requirements.[^general-requirem
 | MQA Attention KV | Supported | Supported |
 | GQA Attention KV | Supported | Supported |
 | MLA Attention KV | Supported | Not supported |
-| GDN, SSM, and Conv state | Skipped by quantization and preserved losslessly | Not supported |
+| GDN, SSM, and Conv state | Skipped by quantization and preserved losslessly | Preserved losslessly (only the attention layers of a hybrid model are scored and compacted) |
 | DSA and other Attention side buffers | Preserved losslessly | Not supported |
 | DeepSeek-V4 CSA cache | Supported[^deepseek-v4]; the NoPE part of the compressed KV is encoded as NVFP4, the RoPE part and the indexer cache are preserved losslessly | Not supported |
 | DeepSeek-V4 SWA, HCA, and compressor state | Preserved losslessly | Not supported |
@@ -286,6 +288,8 @@ TriAttention has been tested with the following model families:
 - Qwen3 family
 - GPT-OSS family
 - Llama 3 family
+- Qwen3.6 family (hybrid gated-delta-net + attention, head size 256, partial RoPE; Triton scorer)
+- Nemotron-3 Nano / 3.5 Lightning (hybrid Mamba-2 + attention, NoPE attention; Triton scorer)
 
 These are tested-model lists, not exhaustive support lists. Other models that
 use a supported KV-cache structure are expected to work; consult the method

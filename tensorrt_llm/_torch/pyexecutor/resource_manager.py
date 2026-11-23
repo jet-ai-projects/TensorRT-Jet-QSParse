@@ -2816,9 +2816,12 @@ class KVCacheCompressionManager(BaseResourceManager):
         self.draft_kv_cache_manager = draft_kv_cache_manager
         kv_cache_manager.kv_compression_manages_history = (
             self.config.changes_physical_kv_length)
+        evicts_prompt = bool(getattr(self.config, "evict_prompt", False))
+        kv_cache_manager.kv_compression_evicts_prompt = evicts_prompt
         if draft_kv_cache_manager is not None:
             draft_kv_cache_manager.kv_compression_manages_history = (
                 self.config.changes_physical_kv_length)
+            draft_kv_cache_manager.kv_compression_evicts_prompt = evicts_prompt
 
     @property
     def has_independent_draft_kv_cache(self) -> bool:

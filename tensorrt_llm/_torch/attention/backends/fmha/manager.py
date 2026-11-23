@@ -139,6 +139,8 @@ class _FmhaCacheKey(NamedTuple):
     # without changing the request shape. Keep those selection regimes apart.
     output_dtype: torch.dtype | None
     output_sf_dtype: torch.dtype | None
+    # Context batch routed to a sparse-prefill library (e.g. SpargeAttn).
+    sparse_prefill: bool = False
 
 
 _FmhaCacheInputs = dict[str, str]
@@ -307,6 +309,11 @@ class FmhaManager:
         # Environment configuration is fixed for the manager lifetime so
         # normal forwarding never pays for an environment lookup.
         self._cache_sanity_check_enabled = _is_fmha_cache_sanity_check_enabled()
+        # Sparse algorithms that route whole context batches (SpargeAttn) expose a
+        # host-side predicate; it is part of the cache key because it varies per batch.
+        self._sparse_prefill_fn = getattr(
+            getattr(attn, "sparse_params", None), "use_sparse_prefill", None
+        )
         self.fmha_libs: list[Fmha] = []
         for fmha_cls in get_enabled_fmha_lib_classes():
             if fmha_cls.is_available(attn):
@@ -375,6 +382,11 @@ class FmhaManager:
             attention_mask_type=attention_mask_type,
             use_spec_decoding=metadata.use_spec_decoding,
             has_block_sparse_inputs=block_sparse_inputs is not None,
+            sparse_prefill=(
+                self._sparse_prefill_fn is not None
+                and attention_input_type != AttentionInputType.generation_only
+                and self._sparse_prefill_fn(metadata)
+            ),
             output_dtype=output_dtype,
             output_sf_dtype=output_sf_dtype,
         )
@@ -459,6 +471,34 @@ class FmhaManager:
         generation_fmha = None
         for fmha in self.fmha_libs:
             if fmha.is_supported(q, k, v, metadata, forward_args):
+                # An earlier phased library that claimed exactly one phase of a mixed
+                # batch (e.g. a sparse-prefill library that serves only the context
+                # phase) keeps it: this library serves the other phase instead of taking
+                # the whole batch away from it. A library that claimed both phases
+                # itself was rejected as a whole and does not block the shortcut.
+                if isinstance(fmha, PhasedFmha) and (context_fmha is None) != (
+                    generation_fmha is None
+                ):
+                    if (
+                        context_fmha is None
+                        and has_context
+                        and fmha.is_supported(
+                            q, k, v, metadata, forward_args, phase=FmhaPhase.CONTEXT
+                        )
+                    ):
+                        combined_fmha = CombinedFmha(attn)
+                        combined_fmha.set_fmha_impls(fmha, generation_fmha)
+                        return combined_fmha
+                    if (
+                        generation_fmha is None
+                        and has_generation
+                        and fmha.is_supported(
+                            q, k, v, metadata, forward_args, phase=FmhaPhase.GENERATION
+                        )
+                    ):
+                        combined_fmha = CombinedFmha(attn)
+                        combined_fmha.set_fmha_impls(context_fmha, fmha)
+                        return combined_fmha
                 return fmha
 
             if not isinstance(fmha, PhasedFmha):

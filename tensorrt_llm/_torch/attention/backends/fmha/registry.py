@@ -33,12 +33,15 @@ def init_fmha_libs() -> dict[str, "FmhaCls"]:
     scope, so backends can import trtllm attention classes at module scope
     without an import cycle.
     """
+    from ..sparse.sparge.fmha import SpargeFmha
     from .flashinfer_sparse_mla import FlashInferSparseMlaFmha
     from .msa_decode import MsaDecodeFmha
     from .msa_prefill import MsaPrefillFmha
     from .prims_ts_block_sparse import PrimsTSBlockSparseFmha
 
     return {
+        # Serves only the context phase of SpargeAttn layers (sparse prefill batches).
+        "sparge": SpargeFmha,
         "triton_custom_mask": TritonCustomMaskFmha,
         "cute_dsl_mla": CuteDslMlaFmha,
         # A pair, not a priority: msa_decode serves a MiniMax-M3 MSA layer's

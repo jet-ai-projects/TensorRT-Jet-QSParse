@@ -619,7 +619,17 @@ class FlashInferTrtllmGenFmha(PhasedFmha):
 
         sparse_params = attn.sparse_params
         has_skip_softmax = sparse_params is not None and sparse_params.algorithm == "skip_softmax"
-        has_sparse_attention = sparse_params is not None and not has_skip_softmax
+        # Quest serves its sparse decode steps from its own hooks before any FMHA backend runs;
+        # every call that reaches here is a DENSE step (prefill, a dense layer, a mixed batch)
+        # with no sparse indices, and it must use the same precompiled kernels the dense
+        # configuration uses. Refusing it sent those layers to the fallback thop op, whose
+        # trtllm-gen decode kernels are NVRTC-compiled at warmup (2026-09-21 smoke).
+        # SpargeAttn likewise runs in its own context library and leaves every other batch dense.
+        has_sparse_attention = (
+            sparse_params is not None
+            and not has_skip_softmax
+            and sparse_params.algorithm not in ("quest", "sparge", "sparq", "loki", "jqsparse")
+        )
         if fwd.enable_dsv4_epilogue_fusion:
             return False, "trtllm-gen does not support DSv4 epilogue fusion."
         if (

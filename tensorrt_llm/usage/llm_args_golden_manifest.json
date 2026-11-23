@@ -517,6 +517,16 @@
       "path": "kv_cache_compression_config.budget"
     },
     {
+      "capture_policy": "bool",
+      "kind": "value",
+      "path": "kv_cache_compression_config.budget_includes_prompt"
+    },
+    {
+      "capture_policy": "bool",
+      "kind": "value",
+      "path": "kv_cache_compression_config.evict_prompt"
+    },
+    {
       "allowed_values": [
         "union",
         "per_head",
@@ -532,12 +542,27 @@
       "path": "kv_cache_compression_config.normalize_scores"
     },
     {
+      "capture_policy": "int",
+      "kind": "value",
+      "path": "kv_cache_compression_config.offset_max_length"
+    },
+    {
       "allowed_values": [
         "nvfp4"
       ],
       "capture_policy": "literal",
       "kind": "categorical",
       "path": "kv_cache_compression_config.quant"
+    },
+    {
+      "allowed_values": [
+        "auto",
+        "cute",
+        "triton"
+      ],
+      "capture_policy": "literal",
+      "kind": "categorical",
+      "path": "kv_cache_compression_config.scorer"
     },
     {
       "capture_policy": "int",
@@ -1258,19 +1283,68 @@
       "allowed_values": [
         "dsa",
         "deepseek_v4",
+        "jqsparse",
+        "loki",
         "minimax_m3",
         "qsa",
+        "quest",
         "rocket",
-        "skip_softmax"
+        "skip_softmax",
+        "sparq",
+        "sparge"
       ],
       "capture_policy": "literal",
       "kind": "categorical",
       "path": "sparse_attention_config.algorithm"
     },
     {
+      "capture_policy": "bool",
+      "kind": "value",
+      "path": "sparse_attention_config.attention_sink"
+    },
+    {
+      "capture_policy": "float|list[float]|none",
+      "kind": "value",
+      "path": "sparse_attention_config.cdfthreshd"
+    },
+    {
+      "capture_policy": "bool",
+      "kind": "value",
+      "path": "sparse_attention_config.collect_stats"
+    },
+    {
       "capture_policy": "list[int]",
       "kind": "value",
       "path": "sparse_attention_config.compress_ratios"
+    },
+    {
+      "capture_policy": "int",
+      "kind": "value",
+      "path": "sparse_attention_config.compression_ratio"
+    },
+    {
+      "allowed_values": [
+        "sparse",
+        "dense"
+      ],
+      "capture_policy": "literal",
+      "kind": "categorical",
+      "path": "sparse_attention_config.decode"
+    },
+    {
+      "allowed_values": [
+        "auto",
+        "triton",
+        "cute"
+      ],
+      "capture_policy": "literal",
+      "kind": "categorical",
+      "path": "sparse_attention_config.decode_kernels"
+    },
+    {
+      "capture_policy": "int|none",
+      "kind": "value",
+      "path": "sparse_attention_config.dense_attention_layers"
     },
     {
       "capture_policy": "bool",
@@ -1284,8 +1358,20 @@
     },
     {
       "allowed_values": [
+        "per_head",
+        "sum_prob",
+        "max_prob",
+        "sum_logit"
+      ],
+      "capture_policy": "literal",
+      "kind": "categorical",
+      "path": "sparse_attention_config.gqa_selection"
+    },
+    {
+      "allowed_values": [
         "triton",
-        "msa"
+        "msa",
+        "fa4"
       ],
       "capture_policy": "literal",
       "kind": "categorical",
@@ -1340,6 +1426,15 @@
       "path": "sparse_attention_config.indexer_rope_interleave"
     },
     {
+      "allowed_values": [
+        "twice",
+        "once"
+      ],
+      "capture_policy": "literal",
+      "kind": "categorical",
+      "path": "sparse_attention_config.k_layout"
+    },
+    {
       "capture_policy": "int|none",
       "kind": "value",
       "path": "sparse_attention_config.kernel_size"
@@ -1352,6 +1447,31 @@
       "capture_policy": "allowlist|none",
       "kind": "categorical",
       "path": "sparse_attention_config.kt_cache_dtype"
+    },
+    {
+      "capture_policy": "float",
+      "kind": "value",
+      "path": "sparse_attention_config.local_fraction"
+    },
+    {
+      "capture_policy": "int|none",
+      "kind": "value",
+      "path": "sparse_attention_config.logical_page_size"
+    },
+    {
+      "capture_policy": "int",
+      "kind": "value",
+      "path": "sparse_attention_config.min_seq_len"
+    },
+    {
+      "capture_policy": "int|none",
+      "kind": "value",
+      "path": "sparse_attention_config.min_seq_len_for_sparse"
+    },
+    {
+      "capture_policy": "int",
+      "kind": "value",
+      "path": "sparse_attention_config.min_top_k"
     },
     {
       "capture_policy": "int|none",
@@ -1371,7 +1491,26 @@
     {
       "capture_policy": "int|none",
       "kind": "value",
+      "path": "sparse_attention_config.physical_block_size"
+    },
+    {
+      "allowed_values": [
+        "fmha",
+        "native"
+      ],
+      "capture_policy": "literal",
+      "kind": "categorical",
+      "path": "sparse_attention_config.prefill"
+    },
+    {
+      "capture_policy": "int|none",
+      "kind": "value",
       "path": "sparse_attention_config.prompt_budget"
+    },
+    {
+      "capture_policy": "float|list[float]|none",
+      "kind": "value",
+      "path": "sparse_attention_config.pvthreshd"
     },
     {
       "capture_policy": "int",
@@ -1381,12 +1520,103 @@
     {
       "capture_policy": "int|none",
       "kind": "value",
+      "path": "sparse_attention_config.rank"
+    },
+    {
+      "allowed_values": [
+        "exact",
+        "sub2",
+        "sub4",
+        "sub8",
+        "cen16"
+      ],
+      "capture_policy": "literal",
+      "kind": "categorical",
+      "path": "sparse_attention_config.ranking"
+    },
+    {
+      "allowed_values": [
+        "auto",
+        "on",
+        "off"
+      ],
+      "capture_policy": "literal",
+      "kind": "categorical",
+      "path": "sparse_attention_config.reallocation"
+    },
+    {
+      "capture_policy": "int|none",
+      "kind": "value",
+      "path": "sparse_attention_config.reduced_dim"
+    },
+    {
+      "capture_policy": "float",
+      "kind": "value",
+      "path": "sparse_attention_config.reduced_dim_fraction"
+    },
+    {
+      "capture_policy": "float|none",
+      "kind": "value",
+      "path": "sparse_attention_config.rho"
+    },
+    {
+      "capture_policy": "int",
+      "kind": "value",
+      "path": "sparse_attention_config.select_iters"
+    },
+    {
+      "allowed_values": [
+        "release",
+        "fp32"
+      ],
+      "capture_policy": "literal",
+      "kind": "categorical",
+      "path": "sparse_attention_config.selection"
+    },
+    {
+      "capture_policy": "int|none",
+      "kind": "value",
       "path": "sparse_attention_config.seq_len_threshold"
+    },
+    {
+      "capture_policy": "int",
+      "kind": "value",
+      "path": "sparse_attention_config.shortlist_blocks"
+    },
+    {
+      "capture_policy": "float",
+      "kind": "value",
+      "path": "sparse_attention_config.shortlist_factor"
+    },
+    {
+      "capture_policy": "float",
+      "kind": "value",
+      "path": "sparse_attention_config.shortlist_frac"
+    },
+    {
+      "capture_policy": "int",
+      "kind": "value",
+      "path": "sparse_attention_config.shortlist_min"
+    },
+    {
+      "capture_policy": "float",
+      "kind": "value",
+      "path": "sparse_attention_config.shortlist_omit"
+    },
+    {
+      "capture_policy": "float|list[float]",
+      "kind": "value",
+      "path": "sparse_attention_config.simthreshd1"
     },
     {
       "capture_policy": "bool",
       "kind": "value",
       "path": "sparse_attention_config.skip_indexer_for_short_seqs"
+    },
+    {
+      "capture_policy": "bool",
+      "kind": "value",
+      "path": "sparse_attention_config.smooth_k"
     },
     {
       "capture_policy": "int",
@@ -1432,6 +1662,15 @@
       "path": "sparse_attention_config.sparse_topk_blocks"
     },
     {
+      "allowed_values": [
+        "none",
+        "l1bottom"
+      ],
+      "capture_policy": "literal",
+      "kind": "categorical",
+      "path": "sparse_attention_config.tail_mass"
+    },
+    {
       "capture_policy": "float|none",
       "kind": "value",
       "path": "sparse_attention_config.target_sparsity"
@@ -1444,12 +1683,42 @@
     {
       "capture_policy": "int|none",
       "kind": "value",
+      "path": "sparse_attention_config.token_budget"
+    },
+    {
+      "capture_policy": "int|none",
+      "kind": "value",
+      "path": "sparse_attention_config.top_k"
+    },
+    {
+      "capture_policy": "float",
+      "kind": "value",
+      "path": "sparse_attention_config.top_k_fraction"
+    },
+    {
+      "capture_policy": "float|int|list[float]|none",
+      "kind": "value",
       "path": "sparse_attention_config.topk"
     },
     {
       "capture_policy": "float|int|none",
       "kind": "value",
       "path": "sparse_attention_config.topr"
+    },
+    {
+      "capture_policy": "int",
+      "kind": "value",
+      "path": "sparse_attention_config.union_blocks"
+    },
+    {
+      "capture_policy": "float",
+      "kind": "value",
+      "path": "sparse_attention_config.union_frac"
+    },
+    {
+      "capture_policy": "int",
+      "kind": "value",
+      "path": "sparse_attention_config.union_min"
     },
     {
       "capture_policy": "bool",

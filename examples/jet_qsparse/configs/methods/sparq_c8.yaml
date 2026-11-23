@@ -1,0 +1,5 @@
+# Baseline: SparQ, compression ratio 8.
+# bench.py replaces __CALIB__ with the calibration-artifact root and __MODEL__ with the model key.
+sparse_attention_config:
+  algorithm: sparq
+  compression_ratio: 8

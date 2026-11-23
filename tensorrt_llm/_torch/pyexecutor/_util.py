@@ -204,8 +204,15 @@ def get_kv_cache_manager_cls(
             raise ValueError(
                 "QSA with hybrid Mamba / linear-attention models requires "
                 "use_kv_cache_manager_v2=True.")
-        if (sparse_attn_config is not None
-                and sparse_attn_algorithm not in ("qsa", "skip_softmax")):
+        # Quest joins this allowlist for the same reason skip_softmax is on it: it applies ONLY to
+        # full-attention layers (mamba layers never reach an attention backend) and it needs no
+        # auxiliary cache of its own -- it keeps the whole KV cache and derives its min/max bounds
+        # from the keys already stored. So the hybrid manager below is the right route for it.
+        # Note the paper's "first two layers dense" is resolved over ATTENTION layers for exactly
+        # these models: Nemotron-3.5-Lightning carries KV on 6 of 52 layers, at indices
+        # 5/12/19/26/33/42, so "layer_idx < 2" would leave nothing dense.
+        if (sparse_attn_config is not None and sparse_attn_algorithm
+                not in ("qsa", "quest", "skip_softmax", "sparge", "sparq", "loki", "jqsparse")):
             raise ValueError(
                 f"Sparse attention algorithm {sparse_attn_algorithm!r} is not "
                 "supported with hybrid Mamba / linear-attention models.")
@@ -339,9 +346,9 @@ def get_kv_cache_manager_cls(
                 "V2 Mamba block reuse is not compatible with "
                 "enable_kv_pool_rebalance because the rebalancer does not "
                 "yet model retained recurrent-state snapshots.")
-        if sparse_attn_algorithm == "qsa":
+        if sparse_attn_algorithm in ("qsa", "quest", "sparq", "loki", "jqsparse"):
             return get_sparse_attn_kv_cache_manager(
-                sparse_attn_config, use_kv_cache_manager_v2=True)
+                sparse_attn_config, use_kv_cache_manager_v2=True, hybrid=True)
         return MambaHybridCacheManagerV2
     elif sparse_attn_config is not None:
         if sparse_attn_algorithm == "qsa":
@@ -2949,6 +2956,13 @@ def _create_kv_cache_manager(
         mamba_manager_extra_kwargs = dict(manager_extra_kwargs)
         mamba_manager_extra_kwargs.update(
             _mamba_conv_layout_kwargs(kv_cache_manager_cls, "nemotron_hybrid"))
+        if getattr(sparse_attention_config, "algorithm", None) in ("quest", "sparq", "loki", "jqsparse"):
+            # The Quest hybrid manager sizes its min/max side buffer from the same config the
+            # attention modules resolve their parameters from.
+            mamba_manager_extra_kwargs.update(
+                sparse_attention_config=sparse_attention_config,
+                pretrained_config=config,
+            )
         kv_cache_manager = kv_cache_manager_cls(
             # mamba cache parameters
             mamba_params.state_size,
@@ -3056,9 +3070,10 @@ def _create_kv_cache_manager(
         mamba_manager_extra_kwargs = dict(manager_extra_kwargs)
         mamba_manager_extra_kwargs.update(
             _mamba_conv_layout_kwargs(kv_cache_manager_cls, "qwen3_next"))
-        if getattr(sparse_attention_config, "algorithm", None) == "qsa":
+        if getattr(sparse_attention_config, "algorithm",
+                   None) in ("qsa", "quest", "sparq", "loki", "jqsparse"):
             # Resolve the side-cache shape from the same checkpoint geometry
-            # used to construct the QSA index projection.
+            # used to construct the QSA index projection (or Quest's bounds).
             mamba_manager_extra_kwargs.update(
                 sparse_attention_config=sparse_attention_config,
                 pretrained_config=config,
@@ -3181,9 +3196,19 @@ def validate_kv_cache_compression_compatibility(
             raise RuntimeError(
                 "NVFP4 cold-page quantization requires an SM100-family device "
                 "(SM100 or SM103).")
-    elif config.algorithm == "triattention" and not is_sm_100f():
-        raise RuntimeError(
-            "TriAttention requires an SM100-family device (SM100 or SM103).")
+    elif config.algorithm == "triattention":
+        if not is_sm_100f():
+            raise RuntimeError(
+                "TriAttention requires an SM100-family device (SM100 or SM103)."
+            )
+        if config.evict_prompt and config.scorer == "cute":
+            raise ValueError(
+                "TriAttention evict_prompt scores prompt tokens; the CuTe "
+                "scorer pins the prompt. Use scorer='triton' (or 'auto').")
+        if config.budget_includes_prompt and config.evict_prompt:
+            raise ValueError(
+                "TriAttention budget_includes_prompt is implied by evict_prompt "
+                "(nothing is pinned); set only one of them.")
 
     if kv_cache_config.enable_block_reuse and not config.supports_block_reuse():
         raise ValueError(

@@ -4669,6 +4669,9 @@ class MambaHybridCacheManagerV2(KVCacheManagerV2, MambaHybridCacheManager):
     def _mark_context_position_as_history(self, request: LlmRequest,
                                           kv_cache) -> None:
         """Advance history without making later recurrent state reusable."""
+        if getattr(self, "kv_compression_evicts_prompt", False):
+            # Evictable prompt (TriAttention evict_prompt): the marker stays at 0.
+            return
         history_length = request.context_current_position
         if history_length <= kv_cache.history_length:
             return
@@ -4732,13 +4735,13 @@ class MambaHybridCacheManagerV2(KVCacheManagerV2, MambaHybridCacheManager):
             should_commit = (is_all_reusable or is_snapshot_boundary
                              or request.context_remaining_length == 0)
 
-            if should_resize and not kv_cache.resize(
-                    None, request.context_current_position):
-                raise ValueError(
-                    "Failed to resize history length of V2 Mamba cache for "
-                    f"request {request.py_request_id} to "
-                    f"{request.context_current_position} tokens at context "
-                    "update")
+            if should_resize:
+                # Routed through the base hook so an evictable prompt
+                # (TriAttention evict_prompt) keeps the history marker at 0;
+                # a direct resize here would pin the whole prompt as history
+                # and the first compaction below prompt_len would raise.
+                self._resize_context_history(request, kv_cache,
+                                             request.context_current_position)
             if should_commit:
                 self.try_commit_blocks(request, kv_cache)
             if request.context_remaining_length == 0:

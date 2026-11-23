@@ -1058,6 +1058,500 @@ class RocketSparseAttentionConfig(SeqLenAwareSparseAttentionConfig):
         )
 
 
+class QuestSparseAttentionConfig(SeqLenAwareSparseAttentionConfig):
+    """Configuration for Quest query-aware KV page sparsity (arXiv 2406.10774)."""
+    algorithm: Literal["quest"] = Field(default="quest")
+    token_budget: Optional[int] = Field(
+        default=2048,
+        description=
+        "Tokens attended per (sequence, KV head), including the current page. "
+        "The paper's 'Token Budget'.")
+    logical_page_size: Optional[int] = Field(
+        default=16,
+        description=
+        "Granularity at which min/max Key bounds are kept and scored. The paper uses "
+        "16 everywhere; accuracy degrades as this grows.")
+    physical_block_size: Optional[int] = Field(
+        default=32,
+        description=
+        "Granularity at which the fused decode path fetches; must equal "
+        "kv_cache_config.tokens_per_block (32 is the engine's native size and the only one with "
+        "trtllm-gen dense kernels on sm_100). A physical block scores as the max over its logical "
+        "sub-pages (LServe-style hierarchical paging). Unused by the eager accuracy backend, "
+        "which fetches at logical_page_size.")
+    group_reduction: Optional[str] = Field(
+        default="max",
+        choices=["max", "mean_query", "sum", "per_q_head"],
+        description=
+        "How per-query-head bounds become one score per KV head. Quest is MHA-only "
+        "upstream, so every option here is a third-party choice: 'max' matches our own selector, "
+        "'mean_query' is SGLang/PRR, 'sum' is sparse-frontier, and 'per_q_head' is faithful to the "
+        "original but fetches up to n_rep x budget per KV head and breaks budget parity."
+    )
+    selection_convention: Optional[str] = Field(
+        default="kernel",
+        choices=["kernel", "eval"],
+        description=
+        "Upstream contains two different rules. 'kernel' force-includes the current "
+        "page and takes budget-1 from history; 'eval' forces nothing and floors at 3 pages."
+    )
+    dense_attention_layers: Optional[int] = Field(
+        default=2,
+        description=
+        "Leading ATTENTION layers left dense, as in the paper (§3.4). Counted over "
+        "KV-bearing layers, which on a hybrid model are not the leading decoder layers."
+    )
+    min_seq_len_for_sparse: Optional[int] = Field(
+        default=0, description="Sequences at or below this length run dense.")
+
+    def supports_backend(self, backend: str) -> bool:
+        return backend == "pytorch"
+
+    def get_indices_block_size(self) -> int:
+        return self.logical_page_size or 16
+
+    def to_sparse_params(self, **kwargs):
+        from tensorrt_llm._torch.attention.backends.sparse.quest import \
+            QuestParams
+
+        def _value(name: str, default):
+            value = getattr(self, name)
+            return default if value is None else value
+
+        params = QuestParams(
+            token_budget=_value("token_budget", 2048),
+            logical_page_size=_value("logical_page_size", 16),
+            physical_block_size=_value("physical_block_size", 32),
+            group_reduction=_value("group_reduction", "max"),
+            selection_convention=_value("selection_convention", "kernel"),
+            dense_attention_layers=_value("dense_attention_layers", 2),
+            min_seq_len_for_sparse=_value("min_seq_len_for_sparse", 0),
+        )
+        # The engine calls this with pretrained_config= and layer_idx= (attention.py) or with
+        # pretrained_config= alone (model_engine.py, cache managers); nobody passes an explicit
+        # attention-layer list. Resolve the paper's "first N attention layers" from the config so
+        # the control is ACTIVE by default -- the 2026-09-21 accuracy run had it silently off.
+        attention_layer_ids = kwargs.get("attention_layer_ids")
+        if not attention_layer_ids:
+            from tensorrt_llm._torch.attention.backends.sparse.quest.params import \
+                attention_layer_ids_from_config
+            attention_layer_ids = attention_layer_ids_from_config(
+                kwargs.get("pretrained_config"))
+        if attention_layer_ids:
+            params = params.with_dense_layers(tuple(attention_layer_ids))
+        return params
+
+    def to_sparse_metadata_params(self, **kwargs):
+        from tensorrt_llm._torch.attention.backends.sparse.quest import \
+            QuestMetadataParams
+
+        return QuestMetadataParams(
+            token_budget=self.token_budget or 2048,
+            logical_page_size=self.logical_page_size or 16,
+            physical_block_size=self.physical_block_size or 32,
+        )
+
+
+class SparQSparseAttentionConfig(SeqLenAwareSparseAttentionConfig):
+    """Configuration for SparQ Attention (Ribar et al., ICML 2024, arXiv 2312.04985).
+
+    Decode-only: step 1 ranks every cached position with ``r`` of the ``d_h`` query / key
+    components, step 2 attends to the top ``k`` positions exactly, and optional step 3 mixes in the
+    mean value vector. Prefill is dense. Defaults reproduce the paper at compression ratio 8
+    (``r = d_h / 8``, ``k = S / 16``, local window ``k / 4``, GQA scores summed over each group).
+    """
+    algorithm: Literal["sparq"] = Field(default="sparq")
+    compression_ratio: int = Field(
+        default=8,
+        ge=1,
+        description=
+        "Target ratio of dense to SparQ attention data transfer. Sets r = round(head_dim / ratio) "
+        "and k = round(S / (2 * ratio)) per request and step (sparq-gpt-fast "
+        "get_r_k_for_compression_ratio), unless rank / top_k are given.")
+    rank: Optional[int] = Field(
+        default=None,
+        ge=1,
+        description=
+        "Number of query components r used by step 1 (overrides the ratio rule).")
+    top_k: Optional[int] = Field(
+        default=None,
+        ge=1,
+        description=
+        "Fixed number of positions k attended per (request, KV head) (overrides the ratio rule).")
+    min_top_k: int = Field(
+        default=128,
+        ge=1,
+        description=
+        "Floor on k under the ratio rule (the paper's recipe k = 128); sequences up to it are "
+        "served exactly.")
+    local_fraction: float = Field(
+        default=0.25,
+        ge=0.0,
+        lt=1.0,
+        description=
+        "Local window l = floor(local_fraction * k): the last l positions are always selected "
+        "(paper Algorithm 1, l = k/4). 0 disables it.")
+    reallocation: Literal["auto", "on", "off"] = Field(
+        default="auto",
+        description=
+        "Step 3, mixing the mean value vector by the unselected approximate score mass. 'auto' "
+        "enables it for multi-head attention only: the paper omits it for GQA models.")
+    gqa_selection: Literal["sum_prob", "sum_logit"] = Field(
+        default="sum_prob",
+        description=
+        "How a GQA group's per-head approximate scores rank positions: 'sum_prob' sums the "
+        "softmax probabilities (paper Sec. 4 and Appendix B); 'sum_logit' sums the logits "
+        "(graphcore-research/llm-inference-research, the code behind the paper's tables).")
+    k_layout: Literal["twice", "once"] = Field(
+        default="twice",
+        description=
+        "'twice' stores the keys a second time, sequence-contiguous, so step 1 reads only r "
+        "components per key (paper Sec. 5; +50% KV bytes on attention layers); 'once' gathers "
+        "them from the regular key cache.")
+    dense_attention_layers: int = Field(
+        default=0,
+        ge=0,
+        description=
+        "Leading attention layers left dense (the paper applies SparQ to every layer).")
+
+    def supports_backend(self, backend: str) -> bool:
+        return backend == "pytorch"
+
+    def to_sparse_params(self, **kwargs):
+        from tensorrt_llm._torch.attention.backends.sparse.sparq import \
+            SparQParams
+
+        params = SparQParams(
+            compression_ratio=self.compression_ratio,
+            rank=self.rank,
+            top_k=self.top_k,
+            min_top_k=self.min_top_k,
+            local_fraction=self.local_fraction,
+            reallocation=self.reallocation,
+            gqa_selection=self.gqa_selection,
+            k_layout=self.k_layout,
+            dense_attention_layers=self.dense_attention_layers,
+        )
+        if self.dense_attention_layers:
+            attention_layer_ids = kwargs.get("attention_layer_ids")
+            if not attention_layer_ids:
+                from tensorrt_llm._torch.attention.backends.sparse.quest.params import \
+                    attention_layer_ids_from_config
+                attention_layer_ids = attention_layer_ids_from_config(
+                    kwargs.get("pretrained_config"))
+            if attention_layer_ids:
+                params = params.with_dense_layers(tuple(attention_layer_ids))
+        return params
+
+    def to_sparse_metadata_params(self, **kwargs):
+        from tensorrt_llm._torch.attention.backends.sparse.sparq import \
+            SparQMetadataParams
+
+        return SparQMetadataParams(k_layout=self.k_layout,
+                                   reallocation=self.reallocation)
+
+
+class LokiSparseAttentionConfig(SeqLenAwareSparseAttentionConfig):
+    """Configuration for Loki (Singhania et al., NeurIPS 2024, arXiv 2406.02542).
+
+    Decode-only: each generated token ranks every cached token with attention scores computed from
+    the first ``d`` principal components of the keys (PCA basis calibrated offline per layer and KV
+    head; queries and keys are rotated into it after RoPE and the cache stores rotated keys), then
+    each query head attends exactly to its top ``k`` tokens. Prefill is dense (exact in the rotated
+    basis). Defaults are the paper's k_f = d_f = 0.25. No extra KV memory.
+    """
+    algorithm: Literal["loki"] = Field(default="loki")
+    top_k_fraction: float = Field(
+        default=0.25,
+        gt=0.0,
+        le=1.0,
+        description=
+        "k_f: tokens attended per query head as a fraction of the request's current length, "
+        "k = floor(k_f * S) (the reference code's --top-k <= 1).")
+    top_k: Optional[int] = Field(
+        default=None,
+        ge=1,
+        description="Fixed number of tokens attended per query head (overrides top_k_fraction).")
+    reduced_dim_fraction: float = Field(
+        default=0.25,
+        gt=0.0,
+        le=1.0,
+        description=
+        "d_f: fraction of head_dim (leading principal components) used for the approximate scores.")
+    reduced_dim: Optional[int] = Field(
+        default=None,
+        ge=1,
+        description=
+        "Fixed number of principal components for the approximate scores (the reference code's "
+        "--top-r; overrides reduced_dim_fraction).")
+    calibration_file: Optional[str] = Field(
+        default=None,
+        telemetry=False,
+        description=
+        "Per-layer PCA transforms of the keys (loki/calibrate.py). Required to serve; leave unset "
+        "only for a calibration run (LOKI_CALIB_DIR).")
+    dense_attention_layers: int = Field(
+        default=0,
+        ge=0,
+        description=
+        "Leading attention layers left dense and unrotated (the paper applies Loki to every layer).")
+    gqa_selection: Literal["per_head", "sum_prob", "max_prob"] = Field(
+        default="per_head",
+        description=
+        "GQA rule of the selection. 'per_head' (default) is the paper's: every query head selects its "
+        "own top-k, so a KV group reads the union of its heads' sets. 'sum_prob' / 'max_prob' are "
+        "LABELLED DEVIATIONS from the paper (fair-comparison study): one top-k per KV head on "
+        "the sum / max over the group of the heads' softmax-normalised approximate scores, so the "
+        "group reads exactly k rows.")
+
+    def supports_backend(self, backend: str) -> bool:
+        return backend == "pytorch"
+
+    def to_sparse_params(self, **kwargs):
+        from tensorrt_llm._torch.attention.backends.sparse.loki import \
+            LokiParams
+
+        params = LokiParams(
+            top_k_fraction=self.top_k_fraction,
+            top_k=self.top_k,
+            reduced_dim_fraction=self.reduced_dim_fraction,
+            reduced_dim=self.reduced_dim,
+            calibration_file=self.calibration_file,
+            dense_attention_layers=self.dense_attention_layers,
+            gqa_selection=self.gqa_selection,
+        )
+        if self.dense_attention_layers:
+            attention_layer_ids = kwargs.get("attention_layer_ids")
+            if not attention_layer_ids:
+                from tensorrt_llm._torch.attention.backends.sparse.quest.params import \
+                    attention_layer_ids_from_config
+                attention_layer_ids = attention_layer_ids_from_config(
+                    kwargs.get("pretrained_config"))
+            if attention_layer_ids:
+                params = params.with_dense_layers(tuple(attention_layer_ids))
+        return params
+
+    def to_sparse_metadata_params(self, **kwargs):
+        from tensorrt_llm._torch.attention.backends.sparse.loki import \
+            LokiMetadataParams
+
+        return LokiMetadataParams()
+
+
+class JetQSparseAttentionConfig(SeqLenAwareSparseAttentionConfig):
+    """Configuration for Jet-QSparse: native NVFP4 KV/QK attention with sparse-PV decode.
+
+    The KV cache stores every key and value row as packed NVFP4 (E2M1 codes, one E4M3 scale per 16
+    elements, one fp32 scale per row); prefill runs native NVFP4 attention over it (through the
+    trtllm-gen context FMHA on the NVFP4 values, or ``prefill="native"`` for the Triton kernel that
+    follows the reference operation for operation), and decode
+    either attends to every block (``decode="dense"``) or runs scan -> select -> gather: 128-key
+    blocks are scored, each query head keeps the blocks outside its omitted-mass tail ``tau`` under
+    a count cap ``cap_tok`` (per layer and head, from ``budget_file``, mapped from the retained mass
+    ``rho``), the union over the GQA group plus the current block is attended with the softmax
+    renormalised over it. Needs KV cache manager V2 with ``tokens_per_block=128``.
+    """
+    algorithm: Literal["jqsparse"] = Field(default="jqsparse")
+    decode: Literal["sparse", "dense"] = Field(
+        default="sparse",
+        description="'sparse' = scan -> select -> gather; 'dense' = attend to every block of the NVFP4 cache.")
+    prefill: Literal["fmha", "native", "fp8"] = Field(
+        default="fmha",
+        description=
+        "'fmha' = the trtllm-gen context FMHA on f16 expansions of the NVFP4 Q/K/V (operands rounded to f16 once); "
+        "'native' = the Triton kernel that follows the reference's native NVFP4 prefill operation for operation; "
+        "'fp8' = the trtllm-gen FP8 context attention (Q/K/V e4m3, O bf16) over a transient FP8 KV arena that holds "
+        "a request's K/V while it is in prefill, converted into the NVFP4 pool at the end of its prefill (decode "
+        "unchanged); requests that cannot get arena pages run 'fmha'.")
+    prefill_fp8_tokens: int = Field(
+        default=0,
+        ge=0,
+        description=
+        "prefill='fp8': capacity of the transient FP8 arena in tokens (every attention layer); 0 = max_seq_len + "
+        "max_num_tokens. The arena is carved out of the KV cache memory budget.")
+    prefill_fp8_scales: Optional[str] = Field(
+        default=None,
+        telemetry=False,
+        description=
+        "prefill='fp8': JSON with per-attention-layer power-of-two FP8 scales {'q': [...], 'k': [...], 'v': [...]} "
+        "(FP8 value = x / s). None = unit scales.")
+    prefill_fp8_mode: Literal["convert", "dual"] = Field(
+        default="convert",
+        description=
+        "prefill='fp8': 'convert' = the request's FP8 rows are converted into the NVFP4 decode cache at the end of "
+        "its prefill (bf16 -> e4m3 -> NVFP4; refuses the accuracy options q_precision / transform_file / "
+        "transform_fold / scale_search / global_scale / bf16_blocks); 'dual' = every chunk's K/V rows are also "
+        "stored into the NVFP4 cache (and the bf16 side buffer of bf16_blocks) at store time exactly as "
+        "prefill='fmha' stores them, with every accuracy option, and no conversion runs (the FP8 arena holds the raw "
+        "K/V and serves only the prefill attention, on the raw query). Pipeline parallelism is not supported with "
+        "'fp8'.")
+    decode_kernels: Literal["auto", "triton", "cute"] = Field(
+        default="auto",
+        description=
+        "Decode kernels (same math): 'cute' = the reference's CuTe-DSL tcgen05 scan / gather / dense kernels on the "
+        "paged pool (SM100-family GPUs, head_dim % 128 == 0); 'triton' = the Triton kernels; 'auto' = CuTe for "
+        "head_dim 256 when available, Triton otherwise.")
+    budget_file: Optional[str] = Field(
+        default=None,
+        telemetry=False,
+        description=
+        "JSON table with 'tau' and 'cap_tok', each [attention layers][query heads]: the per-head omitted-mass "
+        "budget and count cap (fraction of the live length). Required for decode='sparse' unless union_blocks or "
+        "union_frac.")
+    rho: Optional[float] = Field(
+        default=None,
+        ge=0.0,
+        lt=1.0,
+        description=
+        "Attention mass retained; tau = 1 - (1 - tau0)**s with s solved so that mean(tau) = 1 - rho. "
+        "None = the table's own point, 1 - mean(tau0).")
+    union_blocks: int = Field(
+        default=0,
+        ge=0,
+        description="Fixed block budget: exactly min(N, live blocks) per (sequence, KV head); tau and cap_tok ignored.")
+    union_frac: float = Field(
+        default=0.0,
+        ge=0.0,
+        lt=1.0,
+        description=
+        "Proportional block budget: min(max(union_min, ceil(union_frac * live blocks)), live blocks) per (sequence, "
+        "KV head), same ranking as union_blocks; tau and cap_tok ignored. Exclusive with union_blocks.")
+    union_min: int = Field(default=0, ge=0, description="Floor (in blocks) of the proportional budget union_frac.")
+    select_iters: int = Field(default=16, ge=1, description="Bisection steps of the block selector.")
+    ranking: Literal["exact", "sub2", "sub4", "sub8", "cen16"] = Field(
+        default="exact",
+        description=
+        "Block ranking of the sparse decode: 'exact' scans every block (the reference); 'sub<s>' is two-level -- a "
+        "scan of every s-th key ranks the blocks, only a shortlist of them is scanned exactly; 'cen16' ranks from "
+        "per-block key summaries (eight 16-key sub-centroids, kept by the cache manager) instead of a scan.")
+    shortlist_factor: float = Field(
+        default=4.0, ge=1.0,
+        description="Two-level ranking: shortlist size as a multiple of a static budget (union_blocks / union_frac).")
+    shortlist_blocks: int = Field(
+        default=0, ge=0,
+        description=
+        "Two-level ranking with a fixed budget (union_blocks = N): an explicit shortlist size N' >= N in blocks, "
+        "replacing max(ceil(N * shortlist_factor), shortlist_min). 0 = that rule.")
+    shortlist_frac: float = Field(
+        default=0.25, gt=0.0, le=1.0,
+        description="Two-level ranking with the tau / cap rule: shortlist size as a fraction of the live blocks.")
+    shortlist_min: int = Field(
+        default=256, ge=0,
+        description="Two-level ranking: the shortlist never has fewer than this many blocks (of the live ones).")
+    shortlist_omit: float = Field(
+        default=0.0, ge=0.0, lt=1.0,
+        description=
+        "Two-level ranking with the tau / cap rule: > 0 replaces the shortlist_frac size rule by the adaptive "
+        "shortlist -- the level-1 statistics through the tau rule with this omitted-mass allowance per head (no "
+        "cap), plus the top shortlist_min blocks by group-max level-1 mass. 0 = the size rule.")
+    tail_mass: Literal["none", "l1bottom"] = Field(
+        default="l1bottom",
+        description=
+        "Two-level ranking with the tau / cap rule: 'l1bottom' counts the mass outside the shortlist as omitted "
+        "(the unlisted blocks' level-1 mass, scaled by the exact / level-1 ratio of the low-mass half of the "
+        "shortlist); 'none' = the uncorrected rule, which normalises over the shortlist alone. Ignored by "
+        "ranking='exact' and by the static budgets.")
+    q_precision: Literal["nvfp4", "full", "nvfp4x2"] = Field(
+        default="nvfp4",
+        description=
+        "Query precision of QK: 'nvfp4' = the query packed to NVFP4 everywhere; 'full' = the gather over the selected "
+        "blocks, the dense decode and the prefill use the full-precision query (f16) against the dequantised NVFP4 K, "
+        "while the dense scan that ranks the blocks keeps the NVFP4 query; 'nvfp4x2' = the gather and the dense decode "
+        "use a two-term NVFP4 query (the NVFP4 pack plus the NVFP4 pack of its residual, each with its own global "
+        "scale: two block-scaled FP4 products against the same K tile), the scan keeps the single NVFP4 query and the "
+        "prefill uses the full-precision query (env JQS_Q_PRECISION).")
+    transform_file: Optional[str] = Field(
+        default=None,
+        telemetry=False,
+        description=
+        "torch file of an exact per-attention-layer q/k/v transform: {'attn_layers': [...], 'per_layer': {ordinal: "
+        "{'mu': [KV, D] or None, 's': [KV, D] or None, 'hadamard_seed': int or None, 'rotate_v': bool}}}; k' = "
+        "H((k - mu) / s), q' = H(q * s), v' = H v and o = H^T o' when rotate_v (env JQS_TRANSFORM_FILE).")
+    scale_search: Literal["none", "mse"] = Field(
+        default="none",
+        description=
+        "'mse' = each 16-element block of a K/V row takes the E4M3 scale of {1.0, 0.95, 0.9, 0.85, 0.8} x its amax "
+        "with the least squared reconstruction error (same storage format; env JQS_SCALE_SEARCH).")
+    global_scale: Literal["row", "tensor"] = Field(
+        default="row",
+        description=
+        "'tensor' = one fp32 global scale per (attention layer, KV head) for every K/V row, amax / (6 * 448) from a "
+        "calibrated amax (global_scale_file's if given, else transform_file's k_amax / v_amax), instead of the "
+        "per-row one (env JQS_GLOBAL_SCALE).")
+    global_scale_file: Optional[str] = Field(
+        default=None,
+        telemetry=False,
+        description=
+        "torch file {'attn_layers': [...], 'per_layer': {ordinal: {'k_amax': [KV], 'v_amax': [KV]}}} with the "
+        "calibrated amax of global_scale='tensor' (env JQS_GLOBAL_SCALE_FILE; JQS_GS_CALIB_OUT=<path> writes one).")
+    bf16_blocks: Literal["none", "sink", "current", "sink_current", "sink_window"] = Field(
+        default="none",
+        description=
+        "'sink_current' = the K / V of block 0 (the first 128 tokens, the attention sink) and of each sequence's "
+        "current block are also kept in bf16 (a per-layer side buffer of at most 2 x 128 tokens per sequence; the "
+        "NVFP4 cache still holds every row) and every QK / PV touching those two blocks -- the dense scan's "
+        "statistics, the gather, the dense decode, the prefill -- reads the bf16 copy; 'sink' / 'current' = block 0 / "
+        "the current block alone (ablation); 'sink_window' = block 0, the current block and the bf16_window_blocks "
+        "full blocks before it ((R + 2) x 128 bf16 rows per sequence); needs kv_cache_config.enable_block_reuse=False "
+        "(env JQS_BF16_BLOCKS).")
+    bf16_window_blocks: int = Field(
+        default=0,
+        ge=0,
+        description=
+        "bf16_blocks='sink_window': R, the full blocks before the current block also kept in bf16 (R >= 1; 0 "
+        "otherwise; env JQS_BF16_WINDOW_BLOCKS).")
+    transform_fold: bool = Field(
+        default=False,
+        description=
+        "Fold the transform_file's per-layer randomized Hadamard (and s) into the attention projections at weight load "
+        "(q / k / v output rows of the qkv projection, o_proj input columns when rotate_v), leaving only the rotated "
+        "mean subtraction at runtime (fused into the K store). Only for attention without RoPE, QK-norm or an output "
+        "gate (the Nemotron-H layers); needs transform_file (env JQS_TRANSFORM_FOLD).")
+
+    def supports_backend(self, backend: str) -> bool:
+        return backend == "pytorch"
+
+    def to_sparse_params(self, **kwargs):
+        from tensorrt_llm._torch.attention.backends.sparse.jqsparse import \
+            JQSparseParams
+
+        return JQSparseParams(
+            decode=self.decode,
+            prefill=self.prefill,
+            prefill_fp8_tokens=self.prefill_fp8_tokens,
+            prefill_fp8_scales=self.prefill_fp8_scales,
+            prefill_fp8_mode=self.prefill_fp8_mode,
+            decode_kernels=self.decode_kernels,
+            budget_file=self.budget_file,
+            rho=self.rho,
+            union_blocks=self.union_blocks,
+            union_frac=self.union_frac,
+            union_min=self.union_min,
+            select_iters=self.select_iters,
+            ranking=self.ranking,
+            shortlist_factor=self.shortlist_factor,
+            shortlist_blocks=self.shortlist_blocks,
+            shortlist_frac=self.shortlist_frac,
+            shortlist_min=self.shortlist_min,
+            shortlist_omit=self.shortlist_omit,
+            tail_mass=self.tail_mass,
+            q_precision=self.q_precision,
+            transform_file=self.transform_file,
+            scale_search=self.scale_search,
+            global_scale=self.global_scale,
+            global_scale_file=self.global_scale_file,
+            bf16_blocks=self.bf16_blocks,
+            bf16_window_blocks=self.bf16_window_blocks,
+            transform_fold=self.transform_fold,
+        )
+
+    def to_sparse_metadata_params(self, **kwargs):
+        from tensorrt_llm._torch.attention.backends.sparse.jqsparse import \
+            JQSparseMetadataParams
+
+        return JQSparseMetadataParams(prefill=self.prefill)
+
+
 class DeepSeekSparseAttentionConfig(SeqLenAwareSparseAttentionConfig):
     """Configuration for DeepSeek Sparse Attention."""
     algorithm: Literal["dsa"] = Field(default="dsa")
@@ -1513,6 +2007,122 @@ class SkipSoftmaxAttentionConfig(BaseSparseAttentionConfig):
                 target_sparsity,
                 ckpt_sparse_attention_config=ckpt_sparse_attention_config))
         return SkipSoftmaxParams(scheduler=scheduler)
+
+
+@functools.lru_cache(maxsize=8)
+def _load_sparge_calibration(path: str) -> Dict[str, Dict[str, Any]]:
+    """Per-layer SpargeAttn overrides: ``{"<layer_idx>": {"simthreshd1": [...], ...}}``."""
+    with open(path) as f:
+        data = json.load(f)
+    return data.get("layers", data)
+
+
+class SpargeAttentionConfig(BaseSparseAttentionConfig):
+    """Configuration for SpargeAttention (arXiv:2502.18137).
+
+    Training-free block-sparse prefill. A block mask over 128-query x 64-key tiles is
+    predicted from mean-pooled, self-similar Q/K blocks (TopCdf or top-k over the
+    compressed attention map) and applied in a block-sparse FlashAttention kernel that
+    can additionally skip negligible P~V products (stage 2). Decode stays dense.
+    """
+    algorithm: Literal["sparge"] = Field(default="sparge")
+    simthreshd1: Union[float, List[float]] = Field(
+        default=-0.1,
+        description="Self-similarity threshold theta (scalar or per query head). "
+        "Query/key blocks whose mean pairwise cosine similarity is not above it "
+        "are always computed.")
+    cdfthreshd: Optional[Union[float, List[float]]] = Field(
+        default=None,
+        description="TopCdf threshold tau in (0, 1] (scalar or per query head). "
+        "Takes precedence over topk.")
+    topk: Optional[Union[float, List[float]]] = Field(
+        default=0.5,
+        description="Fraction of key blocks kept per query block (scalar or per "
+        "query head); used when cdfthreshd is unset.")
+    pvthreshd: Optional[Union[float, List[float]]] = Field(
+        default=None,
+        description="Stage-2 threshold in log2 units (scalar or per query head): "
+        "skip a selected block's P~V when every row maximum is more than this "
+        "below its running maximum. None disables stage 2.")
+    attention_sink: bool = Field(
+        default=False, description="Always compute the first key block.")
+    smooth_k: bool = Field(
+        default=True,
+        description="Subtract the sequence mean of K before block pooling "
+        "(SageAttention smoothing, as in the reference implementation).")
+    min_seq_len: NonNegativeInt = Field(
+        default=0,
+        description="Context batches whose longest prompt is shorter than this "
+        "run dense attention.")
+    implementation: Literal["triton", "fa4"] = Field(
+        default="triton",
+        description=
+        "SpargeAttn kernel: 'triton' (reference geometry, 128x64 blocks, "
+        "stages 1 and 2) or 'fa4' (FlashAttention-4 block-sparse, 256x128 blocks, "
+        "stage 1 only, head_dim <= 128 on SM100; other layers use 'triton').")
+    selection: Literal["release", "fp32"] = Field(
+        default="release",
+        description=
+        "Numerics of the TopCdf cut. 'release' reproduces the reference "
+        "implementation bit for bit: scores, softmax and cumulative sum stay in the "
+        "input dtype, so with bf16 and tau near 1 the running sum stalls and long "
+        "prompts run close to dense. 'fp32' accumulates the cumulative sum in fp32 "
+        "(probabilities and prefix sums are still rounded to the input dtype), which "
+        "follows the paper's TopCdf at every length; fused Triton kernel. Calibrate "
+        "with the same setting that is deployed.")
+    calibration_file: Optional[str] = Field(
+        default=None,
+        telemetry=False,
+        description="JSON file with per-layer overrides of simthreshd1, "
+        "cdfthreshd, topk and pvthreshd, keyed by layer index.")
+    collect_stats: bool = Field(
+        default=False,
+        description="Record per-layer block sparsity and dump it as JSON at "
+        "process exit to $TRTLLM_SPARGE_STATS_DIR.")
+
+    @model_validator(mode="after")
+    def _validate_selection(self) -> "SpargeAttentionConfig":
+        if self.cdfthreshd is None and self.topk is None and self.calibration_file is None:
+            raise ValueError(
+                "SpargeAttentionConfig needs cdfthreshd, topk or calibration_file."
+            )
+        for name in ("cdfthreshd", "topk"):
+            value = getattr(self, name)
+            values = value if isinstance(value, list) else [value]
+            if any(v is not None and not 0.0 < v <= 1.0 for v in values):
+                raise ValueError(
+                    f"SpargeAttentionConfig.{name} must be in (0, 1].")
+        return self
+
+    def supports_backend(self, backend: str) -> bool:
+        return backend == "pytorch"
+
+    def to_sparse_params(self, **kwargs):
+        from tensorrt_llm._torch.attention.backends.sparse.sparge import \
+            SpargeParams
+
+        layer_idx = kwargs.get("layer_idx", None)
+        values = {
+            "simthreshd1": self.simthreshd1,
+            "cdfthreshd": self.cdfthreshd,
+            "topk": self.topk,
+            "pvthreshd": self.pvthreshd,
+        }
+        if self.calibration_file is not None and layer_idx is not None:
+            per_layer = _load_sparge_calibration(self.calibration_file).get(
+                str(layer_idx), {})
+            values.update({k: v for k, v in per_layer.items() if k in values})
+        if values["cdfthreshd"] is not None:
+            values["topk"] = None
+        return SpargeParams(
+            layer_idx=-1 if layer_idx is None else int(layer_idx),
+            attention_sink=self.attention_sink,
+            smooth_k=self.smooth_k,
+            min_seq_len=self.min_seq_len,
+            implementation=self.implementation,
+            selection=self.selection,
+            collect_stats=self.collect_stats,
+            **values)
 
 
 class MoeLoadBalancerConfig(StrictBaseModel):
@@ -3805,6 +4415,11 @@ SparseAttentionConfig: TypeAlias = Annotated[
         DeepSeekV4SparseAttentionConfig,
         SkipSoftmaxAttentionConfig,
         MiniMaxM3SparseAttentionConfig,
+        QuestSparseAttentionConfig,
+        SpargeAttentionConfig,
+        SparQSparseAttentionConfig,
+        LokiSparseAttentionConfig,
+        JetQSparseAttentionConfig,
     ],
     Field(discriminator="algorithm"),
 ]
@@ -3901,16 +4516,45 @@ class TriAttentionKvCacheCompressionConfig(KvCacheCompressionConfig):
     )
     calibration_path: str = Field(
         min_length=1,
-        description="Path to the official TriAttention calibration `.pt` "
-        "(produced by github.com/WeianMao/triattention). TRT-LLM does not "
-        "compute calibration; it converts this file to the runtime schema at "
-        "load.")
+        description="Path to the TriAttention calibration `.pt`: either the "
+        "official layout (github.com/WeianMao/triattention, full half-style "
+        "RoPE only) or the flat layout with a band table written by "
+        "`qt-eval/tri/calibrate_tri.py` (partial-rotary and NoPE models).")
+    scorer: Literal["auto", "cute", "triton"] = Field(
+        default="auto",
+        description="Score kernel. `cute` is the SM100 CuTe path (head size "
+        "64/128, GQA group 4/8, 32/128-token pages, prompt pinned); `triton` "
+        "is the generic paged-K scorer (any head size, group, page size, band "
+        "table; fp32 accumulation); `auto` picks `cute` when its geometry "
+        "fits and nothing else is requested.")
+    budget_includes_prompt: bool = Field(
+        default=False,
+        description="Paper (HF reference) accounting: the whole cache "
+        "(prompt + decode) must fit in `budget`, so `budget - prompt_len` "
+        "decode tokens survive a round. Default: `budget` decode tokens on "
+        "top of the pinned prompt. Requests whose prompt is not shorter than "
+        "`budget` are rejected in this mode.")
+    evict_prompt: bool = Field(
+        default=False,
+        description="Score and evict prompt tokens too (the reference's "
+        "`allow_prefill_compression`, used for its LongBench/RULER numbers): "
+        "nothing is pinned, the cache is compacted to `budget` tokens whenever "
+        "it reaches `budget + beta`, including at the first decode step after "
+        "a long prompt. Requires KvCacheConfig.enable_block_reuse=False and "
+        "the `triton` scorer.")
+    offset_max_length: int = Field(
+        default=65536,
+        ge=1,
+        description="Largest geometric future offset: the score averages the "
+        "phase over offsets {1, 2, 4, ..., <= offset_max_length} (paper "
+        "default 65536, 17 offsets).")
 
     def supports_block_reuse(self) -> bool:
-        return True
+        # Prompt eviction rewrites cached prompt blocks in place.
+        return not self.evict_prompt
 
     def supports_speculative_decoding(self) -> bool:
-        return self.eviction_mode == "union"
+        return self.eviction_mode == "union" and not self.evict_prompt
 
 
 KvCacheCompressionConfigType: TypeAlias = Annotated[
@@ -6781,6 +7425,20 @@ class TorchLlmArgs(BaseLlmArgs):
             raise ValueError(
                 "ray_placement_config is only supported with orchestrator_type='ray'"
             )
+        return self
+
+    @model_validator(mode='after')
+    def validate_jqsparse_prefill_fp8(self) -> 'TorchLlmArgs':
+        # Jet-QSparse prefill='fp8': the transient FP8 arena is driven by the scheduler's per-chunk hooks, which the
+        # pipeline-parallel executor neither orders (a chunk's update runs after the next chunk is admitted) nor
+        # runs on every rank (only PP rank 0 schedules) -- refuse instead of corrupting the KV cache.
+        cfg = self.sparse_attention_config
+        if (isinstance(cfg, JetQSparseAttentionConfig)
+                and cfg.prefill == "fp8" and self.pipeline_parallel_size > 1):
+            raise ValueError(
+                f"Jet-QSparse prefill='fp8' does not support pipeline parallelism "
+                f"(pipeline_parallel_size={self.pipeline_parallel_size}); use prefill='fmha' or "
+                f"pipeline_parallel_size=1")
         return self
 
     @model_validator(mode='after')

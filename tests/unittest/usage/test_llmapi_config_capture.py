@@ -724,8 +724,13 @@ def test_collect_llm_api_config_captures_sparse_algorithm_for_every_arm():
         DeepSeekV4SparseAttentionConfig,
         MiniMaxM3SparseAttentionConfig,
         QSASparseAttentionConfig,
+        QuestSparseAttentionConfig,
         RocketSparseAttentionConfig,
         SkipSoftmaxAttentionConfig,
+        SpargeAttentionConfig,
+        SparQSparseAttentionConfig,
+        LokiSparseAttentionConfig,
+        JetQSparseAttentionConfig,
     )
     from tensorrt_llm.usage.llmapi_config import build_capture_manifest
 
@@ -736,6 +741,11 @@ def test_collect_llm_api_config_captures_sparse_algorithm_for_every_arm():
         RocketSparseAttentionConfig(),
         SkipSoftmaxAttentionConfig(),
         MiniMaxM3SparseAttentionConfig(),
+        QuestSparseAttentionConfig(),
+        SpargeAttentionConfig(),
+        SparQSparseAttentionConfig(),
+        LokiSparseAttentionConfig(),
+        JetQSparseAttentionConfig(decode="dense"),
     )
     expected = {config.algorithm for config in configs}
     entry = next(
