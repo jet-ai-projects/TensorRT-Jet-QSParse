@@ -21,7 +21,7 @@ seed (``hadamard_matrix``):
 ``H = W diag(signs)``: ``W`` the orthonormal Sylvester-Walsh-Hadamard matrix of size D in natural order
 (``W[i, j] = (-1)^popcount(i & j) / sqrt(D)``, i.e. ``W_1 = [1]``, ``W_2n = [[W_n, W_n], [W_n, -W_n]]``, divided by
 sqrt(D)), ``signs = 2 * torch.randint(0, 2, (D,), generator=torch.Generator().manual_seed(seed)) - 1`` (CPU
-generator) -- the convention of the offline screen (``scripts/sparse/jqs_quant_screen.py``: ``hadamard_matrix``);
+generator) -- the convention of the offline screen (not part of this release);
 ``hadamard_seed=None`` means ``H = I``. In real arithmetic
 the transform is exact: ``q' . k' = q . k - q . mu`` (H orthonormal) and ``q . mu`` is the same for every key of a
 query, so the softmax, the tau rule and the top-N selection are unchanged, and ``o' = sum p v' = H o``. Only the
@@ -54,7 +54,7 @@ _FILES: dict = {}
 # --------------------------------------------------------------------------------------------
 def hadamard_signs(seed: int, d: int) -> torch.Tensor:
     """The random signs of ``H``: ``2 * randint(0, 2, (d,)) - 1`` from ``torch.Generator().manual_seed(seed)`` (CPU),
-    f32 -- the screen's convention (``jqs_quant_screen.hadamard_matrix``)."""
+    f32 -- the offline screen's convention (the screen is not part of this release)."""
     g = torch.Generator().manual_seed(int(seed))
     return (torch.randint(0, 2, (d,), generator=g) * 2 - 1).to(torch.float32)
 

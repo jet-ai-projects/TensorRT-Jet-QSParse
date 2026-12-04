@@ -218,9 +218,10 @@ attention time it saves.
 ## 5. Accuracy on the study models (2026-09-24, history)
 
 Table 1 supersedes this section. It reports `sparq_c8` on six benchmarks (GPQA-Diamond, AIME25, LCB v6,
-Terminal-Bench 2.1, SWE-bench Verified, RULER) as mean ± SD over seeds, on the dense bf16 reference's engine (commit
-`07d71ec245`) and against the same dense bf16 reference as every other row. The table below is the first integration's
-grid against the dense runs of that time, with the ±2 SE marks then in use.
+Terminal-Bench 2.1, SWE-bench Verified, RULER) as mean ± SD over seeds, on the dense bf16 reference's engine (an
+internal commit, not published; `doc/JetQSparse_results.md` section 6) and against the same dense bf16 reference as
+every other row. The table below is the first integration's grid against the dense runs of that time, with the ±2 SE
+marks then in use.
 
 `sparse_attention_config: {algorithm: sparq, compression_ratio: 8}` on Qwen3.8-27B, Qwen3.6-35B-A3B,
 Nemotron-3-Nano and Nemotron-3.5-Lightning, 256K context, each model card's sampling, 3 seeds (42/43/44), served

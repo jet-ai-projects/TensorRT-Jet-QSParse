@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Jet-QSparse parameter types.
 
-Jet-QSparse (the reference implementation's ``Jet-QSparse.md``, reference point ``d98a364`` + the 2026-09-25 working
-tree, commit ``03a3e45``) is two independent levers on long-context decode attention:
+Jet-QSparse (the reference implementation's design document at its 2026-09-25 state, an internal commit that is not
+published) is two independent levers on long-context decode attention:
 
 * **native NVFP4 KV**: every cached key and value row is stored as packed E2M1 codes with one E4M3
   scale per 16 elements along the head dimension and one fp32 global scale per (token, kv-head)

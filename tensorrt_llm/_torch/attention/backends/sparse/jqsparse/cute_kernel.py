@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Jet-QSparse NVFP4 split-K DECODE attention on the PAGED pool, CuTe-DSL, sm_100a / sm_103a.
 
-VENDORED from the reference implementation's ``nvfp4_decode_sparse_kernel.py`` (commit 03a3e45, the deployed
-scan / gather kernel; one class serves the dense decode, the scan and the gather). The datapath -- block-scaled
-MXF4NVF4 QK with keys on M, the softmax, the V dequant, PV, split-K partials, the per-block scan statistics,
-every round-6 schedule choice -- is the reference's, verbatim; so are the numerics. Changes:
+VENDORED from the reference implementation's ``nvfp4_decode_sparse_kernel.py`` (an internal commit of 2026-09-25, not
+published; the deployed scan / gather kernel; one class serves the dense decode, the scan and the gather). The
+datapath -- block-scaled MXF4NVF4 QK with keys on M, the softmax, the V dequant, PV, split-K partials, the per-block
+scan statistics, every round-6 schedule choice -- is the reference's, verbatim; so are the numerics. Changes:
 
   * PAGED: the KV cache is TRT-LLM's V2 pool: one 128-token page per (slot, K|V), per KV head a region of
     ``head_bytes = 128 * (D/2 + D/16 + 4)``: codes [128, D/2], K block scales in BlockScaledBasicChunk order

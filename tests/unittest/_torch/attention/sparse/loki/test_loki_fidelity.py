@@ -1,5 +1,32 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2024, Parallel Software and Systems Group, University of Maryland.
+# SPDX-FileCopyrightText: Copyright 2022 EleutherAI and the HuggingFace Inc. team. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0 AND MIT
+#
+# This file is licensed under the Apache License, Version 2.0, except for the code copied from hpcgroup/loki @ 005913b
+# into ``mask_attn_pca_topk``, ``_authors_components`` and ``_authors_attention``, which is under the MIT licence:
+#
+#   MIT License
+#
+#   Copyright (c) 2024, Parallel Software and Systems Group, University of Maryland.
+#
+#   Permission is hereby granted, free of charge, to any person obtaining a copy
+#   of this software and associated documentation files (the "Software"), to deal
+#   in the Software without restriction, including without limitation the rights
+#   to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+#   copies of the Software, and to permit persons to whom the Software is
+#   furnished to do so, subject to the following conditions:
+#
+#   The above copyright notice and this permission notice shall be included in all
+#   copies or substantial portions of the Software.
+#
+#   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+#   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+#   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+#   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+#   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+#   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+#   SOFTWARE.
 """Loki's definition (``loki/reference.py``) and calibration against the authors' code.
 
 ``_authors_*`` below is copied verbatim from hpcgroup/loki @005913b (``methods/pca_topk/utils.py``
@@ -29,6 +56,7 @@ methods = types.SimpleNamespace(LOGGER=None)
 
 
 # ---------------------------------------------------------------- verbatim: methods/pca_topk/utils.py
+# hpcgroup/loki @ 005913b; MIT licence (notice in the header).
 def mask_attn_pca_topk(args, layer_idx, attn_weights, attention_mask, query_states, key_states, pca_comps_full, pca_comps, top_r, top_k, l=-1):
     head_dim = key_states.shape[-1]
     if top_r == -1:
@@ -76,7 +104,8 @@ def mask_attn_pca_topk(args, layer_idx, attn_weights, attention_mask, query_stat
 
 
 def repeat_kv(hidden_states: torch.Tensor, n_rep: int) -> torch.Tensor:
-    # transformers.models.llama.modeling_llama.repeat_kv (4.40)
+    # transformers v4.40.0, models/llama/modeling_llama.py ``repeat_kv``: Copyright 2022 EleutherAI and the
+    # HuggingFace Inc. team. All rights reserved. Licensed under the Apache License, Version 2.0.
     batch, num_key_value_heads, slen, head_dim = hidden_states.shape
     if n_rep == 1:
         return hidden_states
@@ -84,6 +113,8 @@ def repeat_kv(hidden_states: torch.Tensor, n_rep: int) -> torch.Tensor:
     return hidden_states.reshape(batch, num_key_value_heads * n_rep, slen, head_dim)
 
 
+# hpcgroup/loki @ 005913b; MIT licence (notice in the header).
+# hpcgroup/loki @ 005913b; MIT licence (notice in the header).
 def _authors_components(pca_components, head_dim, top_r, num_key_value_groups):
     # methods/pca_topk/utils.py get_pca_components, lines 41 and 57-61 (the file layout: rows = axes)
     pca_components = pca_components.reshape(1, -1, head_dim, head_dim).transpose(2, 3)
@@ -94,6 +125,8 @@ def _authors_components(pca_components, head_dim, top_r, num_key_value_groups):
     return pca_components, pca_components_r_key
 
 
+# hpcgroup/loki @ 005913b; MIT licence (notice in the header).
+# hpcgroup/loki @ 005913b; MIT licence (notice in the header).
 def _authors_attention(query_states, key_states, value_states, pca_components, pca_components_r_key, top_r, top_k_arg, num_key_value_groups, head_dim):
     # methods/pca_topk/modify_llama.py lines 78-104 (after RoPE and the cache update)
     key_states = repeat_kv(key_states, num_key_value_groups)

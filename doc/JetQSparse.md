@@ -25,8 +25,8 @@ Related documents:
 |---|---|
 | Code | `tensorrt_llm/_torch/attention/backends/sparse/jqsparse/`; config class `JetQSparseAttentionConfig` in `tensorrt_llm/llmapi/llm_args.py`; a weight-load hook `Attention.post_load_weights` in `tensorrt_llm/_torch/attention/attention.py` (used only by `transform_fold`) |
 | Final method | an explicit recipe (section 2.1): NVFP4 cache, exact dense NVFP4 scan, sparse PV, plus a calibrated key mean, block 0 and the current block kept in bf16, FP8 prefill in dual mode, CuTe decode kernels |
-| Defaults | every option the final method added is off by default; with all of them off the engine reproduces commit `07d71ec245` bit for bit (2,346 of 2,346 dumped entries, section 6) |
-| Provenance | `tensorrt_llm/` at commit `2be4a1b7e9` is byte-identical to the frozen copy that served the Jet-QSparse rows of Table 1 (2026-10-02). The dense bf16 reference (2026-10-01) and the four baselines (2026-10-03) ran on its parent `07d71ec245`; their code paths are unchanged in this tree |
+| Defaults | every option the final method added is off by default; with all of them off the engine reproduces the reference engine (next row) bit for bit (2,346 of 2,346 dumped entries, section 6) |
+| Provenance | the Jet-QSparse rows of Table 1 (2026-10-02) were served by the engine frozen for Table 1. Its public copy is commit `3113ea4772` of this repository: `tensorrt_llm/` there equals the frozen engine except for edits to comments, docstrings and one option description (19 files) and a rewrite of the E2M1 -> f16 conversion in `cute_dsl_compat.py` that emits the same PTX at its call sites; the later commits of this branch change only documentation, comments and docstrings. The dense bf16 reference (2026-10-01) and the four baselines (2026-10-03) ran on the frozen engine's parent, the reference engine (an internal commit, not published); their code paths are unchanged in this tree |
 | Models | the four study models, Qwen3.8-27B, Qwen3.6-35B-A3B, Nemotron 3 Nano and Nemotron 3.5 Lightning (one GPU per engine), and Qwen3.8-2.4T-A95B ("the 2.4T") on the Qwen FP8 checkpoint `Qwen/Qwen3.8-2.4T-A95B-FP8` (8-node copies with attention data parallelism; 2.1, 6). Table 1 covers the five models; the 2.4T's five rows, its dense bf16 reference included, ran on the same frozen copy (2026-10-06..20). In this document "Qwen3.8" alone is Qwen3.8-27B, and "the Qwens" are Qwen3.8-27B and Qwen3.6-35B-A3B |
 
 ## 1. The method
@@ -214,8 +214,8 @@ faster elsewhere.
 
 ### 1.7 Against the reference implementation
 
-Reference: the authors' research implementation of Jet-QSparse and its design document, reference point `d98a364`
-plus the 2026-09-25 working tree (commit `03a3e45`).
+Reference: the authors' research implementation of Jet-QSparse and its design document, as of 2026-09-25 (internal
+commits, not published).
 
 | point | reference | here |
 |---|---|---|
@@ -374,9 +374,11 @@ Inherited from the sparse-attention base class: `seq_len_threshold` (not read by
 - Pure-attention models (`JQSparseKVCacheManagerV2`) and the hybrid layouts of Qwen3-Next (gated delta net) and
   Nemotron-H (Mamba) (`JQSparseMambaHybridCacheManagerV2`). Only the hybrid models listed below were evaluated end to
   end.
-- `head_dim % 64 == 0`, and at most 16 query heads per KV head (both kernel families).
-- `decode_kernels: cute` needs an SM100-family GPU (sm_100 / sm_103), the CuTe DSL (`nvidia-cutlass-dsl`) and
-  `head_dim % 128 == 0`. `auto` falls back to Triton when these are missing.
+- A head dim of 64, 128 or 256, and at most 16 query heads per KV head (both kernel families). The setup check asks
+  only `head_dim % 64 == 0`, but the Triton kernels need a power of two: 192 passes the check and then fails when they
+  compile.
+- `decode_kernels: cute` needs an SM100-family GPU (sm_100 / sm_103), the CuTe DSL (`nvidia-cutlass-dsl`) and a head
+  dim of 128 or 256 (the setup check asks `head_dim % 128 == 0`). `auto` falls back to Triton when these are missing.
 - Hadamard transforms need a power-of-two head dim.
 - Several GPUs per engine: attention data parallelism ("attention-DP", `enable_attention_dp: true`), with tensor and
   expert parallelism for the rest of the model. Each rank then serves its own requests with every query and KV head of
@@ -463,10 +465,12 @@ their V rows zeroed before PV, because `0 * NaN` would poison the output.
 | FP8 arena (`prefill: fp8`) | per layer e4m3 `[P, 2, KV, 128, D]`; at max_seq_len 262,144: 8.50 / 2.66 / 0.80 GiB at max_num_tokens 8,192 (Qwen3.8 / Qwen3.6 / Nemotrons; 4.6% / 1.5% / 0.4% of the KV quota), 16.25 / 5.08 / 1.52 GiB at 262,144 (10.8% / 3.5% / 1.0%) | carved out of the KV-cache byte quota before the pool is mapped |
 | FMHA prefill scratch (fallback path) | f16 pages of the attended prefix, 2 x KV x D x 2 B per attended token (1.07 GB for one 256K Qwen3.8 request), plus a 256 MB FMHA workspace | transient |
 
-At pool fraction 0.85 and max_num_tokens 262,144 the KV pool holds 7.33M (Qwen3.8), 24.94M (Qwen3.6) and 85.78M
-(Nemotrons) tokens, against 2.44M / 7.40M / 25.59M for dense bf16: 3.00x / 3.37x / 3.35x. Without the arena and side
-buffer it would be 3.42x / 3.51x / 3.39x. At the served max_num_tokens 8,192 the final arm's pool holds 9.75M /
-30.66M / 104.76M tokens.
+At pool fraction 0.85 and max_num_tokens 262,144 (the bench configuration) the KV pool holds 7.33M (Qwen3.8), 24.94M
+(Qwen3.6) and 85.78M (Nemotrons) tokens, against 2.44M / 7.40M / 25.59M for dense bf16: 3.00x / 3.37x / 3.35x, the
+bench configuration's estimate. Without the arena and side buffer it would be 3.42x / 3.51x / 3.39x. At the served
+max_num_tokens 8,192 the final arm's pool holds 9.75M / 30.66M / 104.76M tokens. The paper's measured Qwen pools, on the
+served engines, are 2.58x (Qwen3.8) and 2.76x (Qwen3.6): like the 2.4T pools below, they stay under the ~3.4x byte
+ratio because of the recurrent-state and FP8-arena reservations.
 
 Qwen3.8-2.4T-A95B, per rank of an attention-DP copy (every rank holds all KV heads of its own requests, so the bytes
 per token are the single-GPU ones): 27,232 B per token in NVFP4 against 94,208 B in bf16 (23 attention layers). At the
@@ -581,12 +585,12 @@ Which head dims `decode_kernels: auto` serves with CuTe, and the measurements be
   - +1-6% on the sparse arms at 32K / 128K / 250K contexts;
   - +4-14% on the dense NVFP4 decode;
   - -3% .. +4% in the short-context long generation.
-- **`auto` still keeps Triton at head dim 128**, so that the defaults reproduce commit `07d71ec245`. The final recipe
+- **`auto` still keeps Triton at head dim 128**, so that the defaults reproduce the reference engine. The final recipe
   sets `decode_kernels: cute` at both head dims. (The comment at `JQS_CUTE_AUTO_HEAD_DIMS` in `params.py`, "at 128
   they are faster only past ~64K keys", quotes the per-layer measurement in the earlier version of this document; the
   end-to-end numbers above are the final method's and supersede it.)
-- **Both families** support GQA groups of up to 16 query heads per KV head. CuTe additionally needs
-  `head_dim % 128 == 0`.
+- **Both families** support GQA groups of up to 16 query heads per KV head. CuTe additionally needs a head dim of 128
+  or 256.
 
 ## 5. Calibration artifacts
 
@@ -697,7 +701,7 @@ validation (2026-10-02).
 
 | check | result |
 |---|---|
-| every new option off vs commit `07d71ec245` | bit-identical, 2,346 / 2,346 dumped entries |
+| every new option off vs the reference engine | bit-identical, 2,346 / 2,346 dumped entries |
 | key mean + bf16 blocks + the other options added for the final method vs the engine they were developed on | bit-identical, about 1.1M dumped entries (kernel, store, module, CUDA graph and selection dumps) |
 | FP8 dual vs `prefill: fmha` | byte-identical NVFP4 pool, bf16 side buffer and key summaries at every step; decode rows bitwise equal: 78 / 78 cases (13 option sets x 3 geometries x 2 kernel families) |
 | feature suites | bf16 blocks 401 / 401; the dual-mode merge 86 / 86; review regressions 153 / 153; FP8 prefill 85 + 61; arena canaries and counters 21; arena lifecycle fuzz 144 (seeds 0-47); the suites of those added options 206 + 294 + 1,314 (one by-design expected failure) |
@@ -745,9 +749,10 @@ in levels (L0-L2 below, then A2 on that model's own mesh), each decided by pass 
   CUDA graphs. With them, only eager steps are checked, and the engine's 262,143-token warm-up request uses up the
   `JQS_CHECK_STEPS` decode checks of every layer before a real prompt arrives.
 - The log lines `Jet-QSparse: decode served by ...` and `... decode rows of mixed prefill+decode batches are served by
-  Jet-QSparse` confirm the served path. A process that shuts down cleanly (`LLM.shutdown()`, interpreter exit) ends
-  with a `JQS_FP8_SUMMARY` line. A server that is killed prints only the periodic ones: the evaluation fleet is torn
-  down that way, and a short run can print none.
+  Jet-QSparse` confirm the served path. They are INFO lines: `trtllm-serve` prints them at its default log level
+  (`--log_level info`), an LLM-API script only with `TLLM_LOG_LEVEL=INFO`. A process that shuts down cleanly
+  (`LLM.shutdown()`, interpreter exit) ends with a `JQS_FP8_SUMMARY` line. A server that is killed prints only the
+  periodic ones: the evaluation fleet is torn down that way, and a short run can print none.
 - On a multi-rank engine every rank prints its own `JQS_FP8_MEMORY`, served-by and `JQS_FP8_SUMMARY` lines and checks
   only the rows it serves: keep one log per rank, read all of them, and give every rank a request under `JQS_CHECK`.
 
@@ -763,8 +768,10 @@ The four study models (one GPU per engine):
   - Nemotrons: 0.95-1.14x over all cells (attention is 6 of their 52 layers).
 - **Time to first token** of one 250K prompt: 1.35x (Qwen3.8), 1.46x (Qwen3.6) and 1.25x (Nemotrons) faster than dense
   bf16, from the FP8 prefill.
-- **KV pool:** 3.00x / 3.37x / 3.35x the bf16 tokens at the same memory. Where a batch outgrows the bf16 pool, rho = 0.40
-  delivers 1.98-2.16x the dense bf16 output rate (128K prompts + 8K generation, 48 or 64 at once).
+- **KV pool:** 3.00x / 3.37x / 3.35x the bf16 tokens at the same memory, the bench configuration's estimate (3.3); the
+  paper's measured Qwen pools are 2.58x / 2.76x, under the ~3.4x byte ratio because of the served engines'
+  recurrent-state and FP8-arena reservations. Where a batch outgrows the bf16 pool, rho = 0.40 delivers 1.98-2.16x the dense bf16 output
+  rate (128K prompts + 8K generation, 48 or 64 at once).
 - **Accuracy:** Table 1 (`doc/JetQSparse_results.md`), mean ± SD over seeds 42-44. The verdicts of the paired
   item-level tests are in `doc/JetQSparse_results.md` section 1.
 

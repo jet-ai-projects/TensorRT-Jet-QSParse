@@ -218,8 +218,10 @@ from-the-keys oracle deep into a generation at a binding budget and agreed exact
   [`examples/jet_qsparse/README.md`](../examples/jet_qsparse/README.md) section 5.
 - **Measurements of 2.3:** they came from tooling outside this repository, which is not released.
 - **Unit tests:** `cd tests/unittest && python -m pytest _torch/attention/sparse/quest -q`. There are 203 tests: the 93
-  of 3.5 plus 110 in `test_quest_fast_kernels.py`. All passed on 2026-09-28, on the merged tree. Run them from
-  `tests/unittest` so that the installed package, which owns the compiled bindings, is the one imported.
+  of 3.5 plus 110 in `test_quest_fast_kernels.py`. All passed on 2026-09-28, on the merged tree. Run them with this
+  checkout on `PYTHONPATH` (`export PYTHONPATH=$PWD` at its root, as in
+  [`examples/jet_qsparse/README.md`](../examples/jet_qsparse/README.md) section 1), so that this tree's engine, with
+  its native build, is the one imported.
 
 ### 2.5 On the Table 1 engine (GB300, 2026-10-01)
 

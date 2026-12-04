@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""Jet-QSparse ports vs the reference implementation (@03a3e45), vendored VERBATIM below.
+"""Jet-QSparse ports vs the reference implementation (an internal commit, not published), vendored VERBATIM below.
 
 * ``_ref_pack_eager`` / ``_ref_e2m1_round`` / ``_ref_to_e4m3``: ``nvfp4_pack.py`` and
   ``nvfp4.py`` (the storage format of the KV cache);

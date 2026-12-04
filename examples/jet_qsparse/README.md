@@ -1,9 +1,12 @@
 # Jet-QSparse: reproduction kit
 
 This directory reproduces the measurements of *Jet-QSparse: Accelerating Agentic LLM Inference with 4-Bit Sparse
-Attention* (arXiv:2611.01022) on this snapshot of TensorRT-LLM: the decode speed and KV-pool size of every Table 1 arm,
-the serving configuration of the accuracy rows, and the calibration files the method reads. Everything is driven by
-environment variables; nothing here assumes a scheduler or a particular file system.
+Attention* (arXiv:2611.01022) on this snapshot of TensorRT-LLM: the decode speed and KV-pool size of every Table 1 arm
+and the serving configuration of the accuracy rows. The calibration files Table 1 was served with are not published
+yet. Section 4 has stand-ins for the speed runs, the tools that regenerate the budget tables, the FP8 prefill scales
+and the TriAttention calibration, and the recipe of the key mean; the key-mean tools and Loki's calibration driver are
+not part of this snapshot. Everything is driven by environment variables; nothing here assumes a scheduler or a
+particular file system.
 
 | file | what it does |
 |---|---|
@@ -12,7 +15,7 @@ environment variables; nothing here assumes a scheduler or a particular file sys
 | `serve_config.py` | the `trtllm-serve` configuration of one Table 1 arm |
 | `configs/methods/<arm>.yaml` | the method block of each arm (`__CALIB__` / `__MODEL__` are filled in by the scripts) |
 | `configs/calib_artifacts.md5` | md5 of the calibration files Table 1 was served with |
-| `calibration/` | stand-ins, and the tools that regenerate the calibration files |
+| `calibration/` | stand-ins for speed runs, and the tools that regenerate the budget table and the FP8 prefill scales |
 
 The design of the method and its options: `doc/JetQSparse.md`. The results: `doc/JetQSparse_results.md`.
 
@@ -23,10 +26,12 @@ The design of the method and its options: `doc/JetQSparse.md`. The results: `doc
   trtllm-gen) need SM100.
 - **Container.** The TensorRT-LLM release container `nvcr.io/nvidia/tensorrt-llm/release:1.3.0rc27` (arm64 for GB300).
   Every command below runs inside it, from the root of this checkout.
-- **Build.** The C++ / CUDA extensions are built into the checkout once (about 25 minutes on 96 cores; no GPU needed):
+- **Build.** The C++ / CUDA extensions are built into the checkout once (about 25 minutes on 96 cores for `103-real`
+  alone; no GPU needed). The command below builds for SM100 and SM103; `--cuda_architectures` may instead name only
+  the GPU in use:
 
   ```bash
-  python3 scripts/build_wheel.py --cuda_architectures "103-real" --use_ccache --skip-stubs --no-venv \
+  python3 scripts/build_wheel.py --cuda_architectures "100-real;103-real" --use_ccache --skip-stubs --no-venv \
       --nvrtc_dynamic_linking --skip_building_wheel
   export PYTHONPATH=$PWD        # the engine of this checkout, with its native build
   ```
@@ -58,21 +63,27 @@ Each script option overrides its variable.
 `bench.py` serves one arm with the engine settings every arm shares (KV cache manager V2, no block reuse, CUDA graphs
 padded to batch 64, KV pool fraction 0.85, `max_seq_len` 262,144); Jet-QSparse arms use 128-token pages (its
 selection block), the baselines 32-token pages. A decode cell submits B requests of an ISL-token prompt that generate
-exactly OSL tokens and reports the decode step time (TPOT) of the last request to start decoding.
+exactly OSL tokens and reports the decode step time (TPOT) of the last request to start decoding. The calibration
+files Table 1 was served with are not published yet, so a speed run first writes stand-ins (`calibration/standin.py`,
+section 4):
 
 ```bash
 export JQS_MODEL_DIR=<HF model dir> JQS_MODEL_NAME=qwen3.8-27b JQS_CALIB_ROOT=<calibration root> JQS_CELLS=4
+export TLLM_LOG_LEVEL=INFO      # the engine's INFO lines carry the pool sizes that report.py reads
+python3 examples/jet_qsparse/calibration/standin.py     # skip it if JQS_CALIB_ROOT holds the real files: it overwrites them
 mkdir -p run
 JQS_ARM=dense     JQS_OUT=run/dense.json     python3 examples/jet_qsparse/bench.py > run/dense.log 2>&1
 JQS_ARM=jqs_f_u64 JQS_OUT=run/jqs_f_u64.json python3 examples/jet_qsparse/bench.py > run/jqs_f_u64.log 2>&1
 python3 examples/jet_qsparse/report.py run      # TPOT ratio vs dense, KV bytes per token, pool tokens
 ```
 
-Keep each arm's log next to its JSON: `report.py` reads the pool sizes from it. Run each arm on its own GPU (for
-example `CUDA_VISIBLE_DEVICES`); inside a TensorRT-LLM container launched by a scheduler, start the script through
+Keep each arm's log next to its JSON: `report.py` reads the pool sizes from two INFO lines of the engine in it
+(without `TLLM_LOG_LEVEL=INFO` its pool columns print `-`). Run each arm on its own GPU (for example
+`CUDA_VISIBLE_DEVICES`); inside a TensorRT-LLM container launched by a scheduler, start the script through
 `trtllm-llmapi-launch`. On GB300 the 128K x 16 cell gives, for N = 64 against dense bf16, 1.94x on Qwen3.8-27B,
 1.57x on Qwen3.6-35B-A3B, 1.11x on Nemotron 3 Nano and 1.13x on Nemotron 3.5 Lightning; the NVFP4 pool holds 3.00x
-(Qwen3.8-27B) and 3.35x (Nemotron 3 Nano) the tokens of the bf16 pool. The tau / cap arms (`jqs_f_r40`, `jqs_f_r60`)
+(Qwen3.8-27B) and 3.35x (Nemotron 3 Nano) the tokens of the bf16 pool, the bench configuration's estimate (the
+paper's measured Qwen pools are lower: `doc/JetQSparse.md` 3.3). The tau / cap arms (`jqs_f_r40`, `jqs_f_r60`)
 select differently on random tokens than on text: read them with `JQS_BENCH_PROMPT=text`.
 
 ## 4. Calibration files
@@ -89,8 +100,8 @@ Three files per model serve the Jet-QSparse arms, two more the Loki and TriAtten
 | `calib/<model>.pt` | `tri_b4096` | `calibration_path` |
 
 Table 1 was served with the files whose md5 is in `configs/calib_artifacts.md5`
-(`(cd "$JQS_CALIB_ROOT" && md5sum -c <checkout>/examples/jet_qsparse/configs/calib_artifacts.md5)`). A regenerated file
-follows the same rule but not the same bytes.
+(`(cd "$JQS_CALIB_ROOT" && md5sum -c <checkout>/examples/jet_qsparse/configs/calib_artifacts.md5)`); they are not
+published yet. A regenerated file follows the same rule but not the same bytes.
 
 **Stand-ins for speed runs.** Without the files, `calibration/standin.py` writes a zero key mean and unit FP8 scales
 for one model. The fixed-budget arms (`jqs_f_u32/u64/u128`) and the dense NVFP4 arm do the same work whatever these
@@ -102,14 +113,16 @@ python3 examples/jet_qsparse/calibration/standin.py     # JQS_MODEL_DIR, JQS_MOD
 ```
 
 **Budget table** (`budget.json`). Serve calibration prompts (the paper used RULER at a held-out seed, five tasks at
-32K and 128K, and eight LiveCodeBench problems dated before the evaluation window) with the sparse decode at a uniform
-table (`tau` = 0.125, count cap lifted); the decode records each head's token demand; `cap_tok` is the per-head p99:
+32K and 128K, and eight LiveCodeBench problems dated before the evaluation window, up to 16,384 new tokens) with the
+sparse decode at a uniform table (`tau` = 0.125, count cap lifted); the decode records each head's token demand;
+`cap_tok` is the per-head p99:
 
 ```bash
 python3 examples/jet_qsparse/calibration/budget_uniform.py --model-dir $JQS_MODEL_DIR --out uniform.json
 # calib.yaml: sparse_attention_config {algorithm: jqsparse, decode: sparse, budget_file: uniform.json}
 JQS_CALIB_DIR=samples python3 examples/jet_qsparse/calibration/capture.py --model-dir $JQS_MODEL_DIR \
-    --config calib.yaml --prompts prompts.jsonl
+    --config calib.yaml --prompts prompts.jsonl --max-tokens 16384    # shorter answers stop at EOS
+mkdir -p $JQS_CALIB_ROOT/jqs_calib/$JQS_MODEL_NAME
 python3 -m tensorrt_llm._torch.attention.backends.sparse.jqsparse.calibrate --samples-dir samples \
     --out $JQS_CALIB_ROOT/jqs_calib/$JQS_MODEL_NAME/budget.json
 ```
@@ -126,8 +139,9 @@ python3 examples/jet_qsparse/calibration/fp8_scales.py --out $JQS_CALIB_ROOT/s3_
 ```
 
 **Key mean** (`mean_sel.pt`; documented, the tools are not part of this snapshot). Per attention layer and KV head,
-the equal-weight mean of the post-RoPE keys of a few long requests (two AIME25 problems and a 32K / 128K Gutenberg
-window, prefilled at 8K chunks), stored in the transform-file format (`{"attn_layers": [...], "per_layer": {ordinal:
+the equal-weight mean of the post-RoPE keys of a few long requests (two AIME25 problems and a 128K Gutenberg window,
+prefilled at 8K chunks; a 32K window was dumped too but dropped as a prefix copy of the 128K one), stored in the
+transform-file format (`{"attn_layers": [...], "per_layer": {ordinal:
 {"mu": [KV, D], "s": None, "hadamard_seed": None, "rotate_v": False}}}`); then a screen on dumped Q / K / V zeroes the
 mean on the KV heads where subtracting it raised the NVFP4 attention error (`doc/JetQSparse.md`).
 
@@ -146,5 +160,7 @@ The arms: `dense` (bf16 reference), `jqs_f_dense` (dense NVFP4 decode), `jqs_f_u
 budgets of N blocks), `jqs_f_r40` / `jqs_f_r60` (the tau / cap rule at rho = 0.40 / 0.60), and the baselines
 `quest_b2048`, `sparq_c8`, `loki_k25_d25`, `tri_b4096`. The final method (`jqs_f_u64`): NVFP4 KV cache, dense NVFP4 QK
 over every key and sparse PV over N = 64 blocks, the key mean, block 0 and the current block kept in bf16, FP8 prefill
-in dual mode, CuTe decode kernels. Every accuracy row of Table 1 was served by one TP1 replica per GPU with these
-settings and sampled with each model's recommended parameters.
+in dual mode, CuTe decode kernels. Every accuracy row of Table 1 except those of Qwen3.8-2.4T-A95B (served on 8-node
+attention-DP copies, `doc/JetQSparse.md` 2.1) was served by one TP1 replica per GPU with these
+settings and sampled with each model's recommended parameters, except that the RULER rows were served with
+`avg_seq_len: 81920` instead of 16,384: for them, edit that line of `kv_cache_config` in the generated YAML.

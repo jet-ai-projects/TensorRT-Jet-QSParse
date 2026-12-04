@@ -1,5 +1,69 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2023 Graphcore Ltd.
+# SPDX-FileCopyrightText: Copyright 2023 Meta and 2024 Graphcore
+# SPDX-FileCopyrightText: Luka Ribar, Ivan Chelombiev, Luke Hudlass-Galley, Charlie Blake, Carlo Luschi, Douglas Orr
+# SPDX-License-Identifier: Apache-2.0 AND MIT AND BSD-3-Clause AND CC-BY-SA-4.0
+#
+# This file is licensed under the Apache License, Version 2.0, except for the three blocks of third-party code below
+# (PAPER, RESEARCH, GPT-FAST), which keep their own licences:
+#
+# * PAPER (``paper_*``): the code snippet of Appendix B of "SparQ Attention: Bandwidth-Efficient LLM Inference" by
+#   Luka Ribar, Ivan Chelombiev, Luke Hudlass-Galley, Charlie Blake, Carlo Luschi and Douglas Orr (arXiv:2312.04985v6,
+#   https://arxiv.org/abs/2312.04985v6), licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/).
+#   Changes: the torch functions it imports by name are called as ``torch.*``, its functions are renamed with the
+#   ``paper_`` prefix, ``attn``'s 1/sqrt(head size) is computed in Q's dtype (``dtype=Q.dtype``, for the float64
+#   comparison) and one expression is re-wrapped. This block is not covered by the file's Apache-2.0 licence: it is
+#   distributed under CC BY-SA 4.0.
+#
+# * RESEARCH (``research_*``): graphcore-research/llm-inference-research @ tag 2024-05-sparq, under the MIT licence:
+#
+#   MIT License
+#
+#   Copyright (c) 2023 Graphcore Ltd.
+#
+#   Permission is hereby granted, free of charge, to any person obtaining a copy
+#   of this software and associated documentation files (the "Software"), to deal
+#   in the Software without restriction, including without limitation the rights
+#   to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+#   copies of the Software, and to permit persons to whom the Software is
+#   furnished to do so, subject to the following conditions:
+#
+#   The above copyright notice and this permission notice shall be included in all
+#   copies or substantial portions of the Software.
+#
+#   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+#   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+#   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+#   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+#   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+#   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+#   SOFTWARE.
+#
+# * GPT-FAST (``gptfast_*``, and ``get_r_k_for_compression_ratio`` in ``test_gpt_fast_rk_rule_matches_params``):
+#   graphcore-research/sparq-gpt-fast @ f2eeb9d, under the BSD-3-Clause licence:
+#
+#   Copyright 2023 Meta and 2024 Graphcore
+#
+#   Redistribution and use in source and binary forms, with or without modification, are permitted provided that the
+#   following conditions are met:
+#
+#   1. Redistributions of source code must retain the above copyright notice, this list of conditions and the
+#      following disclaimer.
+#
+#   2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the
+#      following disclaimer in the documentation and/or other materials provided with the distribution.
+#
+#   3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote
+#      products derived from this software without specific prior written permission.
+#
+#   THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS “AS IS” AND ANY EXPRESS OR IMPLIED
+#   WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
+#   PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY
+#   DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+#   PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+#   CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
+#   OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH
+#   DAMAGE.
 """``sparq/reference.py`` against the three published SparQ implementations, verbatim.
 
 * PAPER: arXiv 2312.04985v6, Appendix B "Code" (``algorithms/code_snippet.py`` of the arXiv
@@ -12,8 +76,9 @@
 * GPT-FAST: graphcore-research/sparq-gpt-fast @ f2eeb9d (BSD-3), ``sparq.py`` ``sparq_attn`` -- the
   end-to-end speed code; KV repeated to every query head (per-head selection), no local window.
 
-Each is copied below with only its imports adapted, run in float64, and compared with the
-reference configured the same way. Ties cannot occur with the continuous random inputs used, so
+Each is copied below with its imports adapted and its names prefixed (the header comment lists
+every change to the PAPER block), run in float64, and compared with the reference configured the
+same way. Ties cannot occur with the continuous random inputs used, so
 ``torch.topk``'s unspecified tie order does not matter.
 """
 
@@ -31,6 +96,7 @@ DT = torch.float64
 
 
 # ------------------------------------------------------------------------------------ PAPER --
+# arXiv:2312.04985v6, Appendix B; CC BY-SA 4.0, not Apache-2.0 (attribution and licence in the header).
 def paper_gather(t, dim, i):
     dim += (dim < 0) * t.ndim
     return t.gather(dim, i.expand(*t.shape[:dim], i.shape[dim], *t.shape[dim + 1 :]))
@@ -67,6 +133,7 @@ def paper_sparq_attn(Q, K, V, V_mean, M, r, k):
 
 
 # --------------------------------------------------------------------------------- RESEARCH --
+# graphcore-research/llm-inference-research @ tag 2024-05-sparq; MIT licence (notice in the header).
 def research_gather(t: Tensor, dim: int, i: Tensor) -> Tensor:
     """A broadcasting version of torch.gather."""
     dim += (dim < 0) * t.ndim
@@ -131,6 +198,7 @@ def research_ann_attention(query, key, value, logmask, *, rank, k, local_k, real
 
 
 # --------------------------------------------------------------------------------- GPT-FAST --
+# graphcore-research/sparq-gpt-fast @ f2eeb9d, sparq.py; BSD-3-Clause licence (notice in the header).
 def gptfast_gather(t: Tensor, dim: int, i: Tensor) -> Tensor:
     dim += (dim < 0) * t.ndim
     return t.gather(dim, i.expand(*t.shape[:dim], i.shape[dim], *t.shape[dim + 1 :]))
@@ -250,6 +318,7 @@ def test_gpt_fast_rk_rule_matches_params():
     """``SparQParams`` reproduces sparq-gpt-fast ``get_r_k_for_compression_ratio`` (the ratio rule)."""
     from tensorrt_llm._torch.attention.backends.sparse.sparq.params import SparQParams
 
+    # graphcore-research/sparq-gpt-fast @ f2eeb9d; BSD-3-Clause licence (notice in the header)
     def get_r_k_for_compression_ratio(ratio, sequence_length, head_dim):  # sparq.py:42-48
         r = round(head_dim / ratio)
         k = round(sequence_length / (2 * ratio))

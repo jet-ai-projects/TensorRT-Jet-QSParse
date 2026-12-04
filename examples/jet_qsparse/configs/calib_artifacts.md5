@@ -1,5 +1,5 @@
 # md5 of the 20 calibration files Table 1 was served with, relative to JQS_CALIB_ROOT:
-#   (cd "$JQS_CALIB_ROOT" && md5sum -c examples/jet_qsparse/configs/calib_artifacts.md5)
+#   (cd "$JQS_CALIB_ROOT" && md5sum -c <checkout>/examples/jet_qsparse/configs/calib_artifacts.md5)
 # A file with another md5 is a regenerated calibration (README.md, "Calibration"): the same rules, not the same
 # bytes, so not an exact reproduction of the table.
 e641e2939adde97e45773f6db5cf3409  jqs_calib/qwen3.8-27b/budget.json

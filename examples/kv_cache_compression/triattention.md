@@ -68,9 +68,10 @@ here, which writes the flat layout together with the model's **band table** (whi
 each band, the band's frequency -- zero on pass-through / NoPE bands -- and attention scaling):
 
 ```bash
+# traces.jsonl: one trace per line, {"text": ...} or {"prompt": ..., "response": ...}
 python3 examples/kv_cache_compression/calibrate_triattention.py \
     --model <path_to_model> \
-    --inputs traces.jsonl \        # {"text": ...} or {"prompt": ..., "response": ...} per line
+    --inputs traces.jsonl \
     --output <model>_calibration.pt \
     --summary-json <model>_calibration_summary.json \
     --qpath actual --max-length 16384 --max-traces 12 --device cuda --dtype bfloat16

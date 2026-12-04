@@ -47,8 +47,8 @@ with ``--tri-dir`` or ``TRI_BANDS_DIR``.
 
 Usage
 -----
-    python calibrate_tri.py --model <hf_path> --inputs a.txt b.jsonl --output flat.pt \
-        [--official-output official.pt] [--summary-json summary.json] \
+    python3 examples/kv_cache_compression/calibrate_triattention.py --model <hf_path> --inputs a.txt b.jsonl \
+        --output flat.pt [--official-output official.pt] [--summary-json summary.json] \
         [--qpath actual|official] [--max-length 32768] [--max-traces N] [--chat-template] \
         [--rotary-dim R] [--device cuda] [--dtype bfloat16|float32|float16] \
         [--attn-implementation sdpa] [--seed 0] [--tri-dir DIR]

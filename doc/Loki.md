@@ -253,9 +253,10 @@ memory unchanged.
 ## 5. Accuracy (first-integration grid: 3 seeds, 256K context, card sampling; vs the dense 256K baselines; 2026-09-25, history)
 
 Table 1 supersedes this section. It reports `loki_k25_d25` on six benchmarks (GPQA-Diamond, AIME25, LCB v6,
-Terminal-Bench 2.1, SWE-bench Verified, RULER) as mean ± SD over seeds, on the dense bf16 reference's engine (commit
-`07d71ec245`) and against the same dense bf16 reference as every other row. The table below is the first integration's
-grid against the dense runs of that time, with the ±2 SE marks then in use.
+Terminal-Bench 2.1, SWE-bench Verified, RULER) as mean ± SD over seeds, on the dense bf16 reference's engine (an
+internal commit, not published; `doc/JetQSparse_results.md` section 6) and against the same dense bf16 reference as
+every other row. The table below is the first integration's grid against the dense runs of that time, with the ±2 SE
+marks then in use.
 
 Served exactly like the other sparse methods (4 x TP1 replicas per node, one node per (model, benchmark, seed); KV
 manager V2, 32-token pages, chunked prefill at 8,192 tokens); 48 jobs submitted at once (19:30 -> 01:16 on 09-25).

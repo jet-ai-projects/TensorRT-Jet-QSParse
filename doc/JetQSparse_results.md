@@ -15,7 +15,7 @@ memory cells and the serving configuration of every accuracy row; sections 6 and
 ## 1. Table 1: accuracy
 
 <!-- TABLE1:BEGIN -->
-Generated from the raw result files by the authors' Table 1 generator (single-reference mode); copied on 2026-10-20 14:58 PDT. In the notes below, the reference engine is this repository at commit `07d71ec245`, and the final engine has the `tensorrt_llm/` of commit `2be4a1b7e9`.
+Generated from the raw result files by the authors' Table 1 generator (single-reference mode); copied on 2026-10-20 14:58 PDT. In the notes below, the final engine is the engine frozen for Table 1, whose public copy is this repository's commit `3113ea4772`, and the reference engine is the frozen engine's parent, an internal commit (not published); section 6 has the provenance.
 
 ### Table 1. Accuracy: Jet-QSparse vs dense bf16 and four sparse-attention baselines
 
@@ -112,14 +112,13 @@ changes.
   - an SD over 2 runs (every Jet-QSparse cell, dense bf16 on Terminal-Bench) has 1 degree of freedom;
   - SWE-bench Verified is not run on this model (moved to a future plan on 2026-10-18): its cells read n/a (future
     plan). RULER is not run either (a thinking-only model): n/a (thinking-only). The model has no baseline or rho rows.
-- **Reference.** One dense bf16 reference per model; the rows' engines differ only in the method's own code. On the four
-  study models the dense reference and the baselines ran on commit `07d71ec245`, the Jet-QSparse rows on `2be4a1b7e9`;
-  on Qwen3.8-2.4T-A95B every row, dense bf16 included, ran on `2be4a1b7e9` (the frozen final engine, section 7.1).
-  The two trees differ only
-  in the Jet-QSparse package, its config fields, and a weight-load hook that is a no-op without `transform_fold`. The
-  reference ran two days before the baselines; a pre-registered repeat of dense bf16 on Qwen3.8 SWE-bench in the
-  baselines' window differs from it by +0.67 points (95% CI -0.99 to +2.34, p = 0.48; the only cell with such a
-  control), so one reference serves every row.
+- **Reference.** One dense bf16 reference per model; the rows' engines differ only in the method's own code. On the
+  four study models the dense reference and the baselines ran on the reference engine, the Jet-QSparse rows on the
+  final engine; on Qwen3.8-2.4T-A95B every row, dense bf16 included, ran on the final engine (section 7.1). The two
+  engines differ only in the Jet-QSparse package, its config fields, and a weight-load hook that is a no-op without
+  `transform_fold`. The reference ran two days before the baselines; a pre-registered repeat of dense bf16 on Qwen3.8
+  SWE-bench in the baselines' window differs from it by +0.67 points (95% CI -0.99 to +2.34, p = 0.48; the only cell
+  with such a control), so one reference serves every row.
 - **Scoring.**
   - GPQA-Diamond: 198 questions, 1 sample.
   - AIME25: 30 problems x 16 samples.
@@ -259,7 +258,7 @@ Sections 2-5 are the four study models, one GPU per arm; Qwen3.8-2.4T-A95B, serv
 
 **Protocol.** One GB300 per arm, TP1, KV manager V2, no block reuse, CUDA graphs (padding, batch <= 64),
 max_num_tokens 262,144, pool fraction 0.85; 128-token pages for Jet-QSparse, 32-token pages for dense bf16; real-text
-prompts (RULER's Gutenberg haystack). Measured on 2026-10-02 on this tree's engine.
+prompts (RULER's Gutenberg haystack). Measured on 2026-10-02 on the frozen final engine (section 6).
 
 - **Jobs.** Four arms per job, and every job carries its own dense bf16 arm. Every arm ran in two replicate jobs, on
   different nodes in 15 of 16 job pairs.
@@ -382,7 +381,10 @@ Pool fraction 0.85, max batch 64, max_num_tokens 262,144 (the bench configuratio
 | Nemotron 3.5 Lightning | 6 x 2 x 128 | 6,144 / 1,824 (0.297x) | 25.59M / 85.78M (3.35x) | 1.52 (1.0%) | 193.5 MiB | 256.2 / 259.9 |
 
 - **The served configuration** (max_num_tokens 8,192): the arena takes 8.50 / 2.66 / 0.80 GiB (4.6% / 1.5% / 0.4% of
-  the quota), and the final arm's pool holds 9.75M / 30.66M / 104.76M tokens (Qwen3.8 / Qwen3.6 / Nemotrons).
+  the quota), and the final arm's pool holds 9.75M / 30.66M / 104.76M tokens (Qwen3.8 / Qwen3.6 / Nemotrons). The
+  paper's measured Qwen pools, on the served engines, are 2.58x (Qwen3.8) and 2.76x (Qwen3.6): under the ~3.4x byte
+  ratio because of their recurrent-state and FP8-arena reservations (the table's 3.00x / 3.37x are the bench
+  configuration's estimate).
 - **Without the arena and the bf16 side buffer** the NVFP4 pool holds 3.42x / 3.51x / 3.39x the bf16 tokens.
 - **Peak GPU memory** is set by the pool fraction, so the saving shows as tokens, not as a lower peak.
 
@@ -402,8 +404,13 @@ from the wall time of the whole cell (prefill included); one run per model.
 
 ## 6. Provenance
 
-- **Engine.** `tensorrt_llm/` at commit `2be4a1b7e9`, byte-identical to the frozen copy that the 2026-10-02 runs
-  imported.
+- **Engine.** The numbers of sections 2-5 and the Jet-QSparse rows of Table 1 were measured with the engine frozen
+  for Table 1 (the copy that the 2026-10-02 runs imported). Its public copy is commit `3113ea4772` of this
+  repository: `tensorrt_llm/` there equals the frozen engine except for edits to comments, docstrings and one option
+  description (19 files) and a rewrite of the E2M1 -> f16 conversion in `cute_dsl_compat.py` that emits the same PTX
+  at its call sites; the later commits of this branch change only documentation, comments and docstrings. The dense
+  bf16 reference and the baselines of Table 1 ran on the frozen engine's parent, the reference engine (an internal
+  commit, not published); their code paths are unchanged in this tree.
 - **Where the numbers come from.** The speed, memory, TTFT and capacity numbers of sections 2-5 are the study's final
   speed matrix (section 7 has its own provenance, 7.6). The matrix was
   generated from the raw bench JSONs and cross-checked in the 2026-10-02/03 reviews; a 2026-10-03 audit corrected the
@@ -416,7 +423,7 @@ from the wall time of the whole cell (prefill included); one run per model.
 ## 7. Qwen3.8-2.4T-A95B on 8-node copies
 
 Qwen3.8-2.4T-A95B runs the final method unchanged, on the frozen copy that served the four study models' Jet-QSparse
-rows (the final engine, the `tensorrt_llm/` of commit `2be4a1b7e9`); one serving copy of the model spans 8 nodes. Its five Table 1 rows and their
+rows (the final engine, section 6); one serving copy of the model spans 8 nodes. Its five Table 1 rows and their
 verdicts are in section 1; this section gives the model, the serving copy, and the speed and memory measured with one
 bench engine per 8-node job at the copy's serving values (7.2). They are per-rank numbers on an attention-data-parallel
 mesh, not comparable cell for cell with the one-GPU tables of sections 2-5.
@@ -438,10 +445,10 @@ mesh, not comparable cell for cell with the one-GPU tables of sections 2-5.
   requests), MoE backend TRTLLM; max_seq_len 262,144, max_num_tokens 2,048 (chunked prefill), max_batch_size 24 per
   rank with CUDA graphs, KV memory fraction 0.85, block reuse off; KV manager V2 in every row, with 128-token pages for
   Jet-QSparse and 32-token pages for dense bf16.
-- **Engine and method.** Every row ran on the frozen final engine (the `tensorrt_llm/` of commit `2be4a1b7e9`). The
-  Jet-QSparse rows served the fragments of Table 1's dense NVFP4 decode and N = 32 / 64 / 128 rows
-  (`examples/jet_qsparse/configs/methods/jqs_f_{dense,u32,u64,u128}.yaml`, the fragments these runs served), with this
-  model's own calibration files: a key mean and FP8 prefill scales, calibrated on this mesh (7.6).
+- **Engine and method.** Every row ran on the frozen final engine (section 6). The Jet-QSparse rows served the
+  fragments of Table 1's dense NVFP4 decode and N = 32 / 64 / 128 rows
+  (`examples/jet_qsparse/configs/methods/jqs_f_{dense,u32,u64,u128}.yaml`, the fragments these runs served), with
+  this model's own calibration files: a key mean and FP8 prefill scales, calibrated on this mesh (7.6).
 - **Sampling** is the study's: the model's own profile on the grids; T 0.6 / top-p 0.95 / top-k 20 with 16K tokens per
   call on Terminal-Bench 2.1 (the terminus-2 agent). **The Terminal-Bench time limits** per episode are the study's
   (3,600 / 14,400 / 1,800 s run / sandbox / request timeout) scaled by 3.5 from the copy's measured slowdown per
@@ -562,10 +569,11 @@ At the served options:
 
   The analysis tools, the registered protocol they read and the authors' evidence appendix, which gives the whole
   reading (the registrations, the sensitivities and the caveats), are not part of this repository.
-- **Harness and calibration.** The harness is the evaluation harness at commit `56f762c`, which carries this model's
-  profile. The calibration files are the key mean `mean_sel.pt` (md5 `f77c8bd824965c4bfcae3c446a77e61d`) and the FP8
-  prefill scales v2 (md5 `141739486cf37adf0247809f0beaece3`), both calibrated on the serving mesh (2026-10-06;
-  `doc/JetQSparse.md` 5.5) and checked for every Jet-QSparse run by the coverage audit.
+- **Harness and calibration.** The harness is the evaluation harness at an internal commit (not published) that
+  carries this model's profile. The calibration files are the key mean `mean_sel.pt` (md5
+  `f77c8bd824965c4bfcae3c446a77e61d`) and the FP8 prefill scales v2 (md5 `141739486cf37adf0247809f0beaece3`), both
+  calibrated on the serving mesh (2026-10-06; `doc/JetQSparse.md` 5.5) and checked for every Jet-QSparse run by the
+  coverage audit.
 - **Speed and memory.** Generated with a trace of every number from the result and table files of the registered speed
   gate, which were written on 2026-10-11 at 14:10 PDT. The bench (the study's multi-node bench under
   `trtllm-llmapi-launch`) and its checker are not part of this repository. The speed gate passed on 2026-10-11 (12 speed

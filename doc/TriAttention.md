@@ -21,10 +21,10 @@ History (2026-09-23): implemented as a generic path beside upstream's SM100 CuTe
 on the PyTorch backend (KV-cache manager V2, dense and hybrid Mamba/GDN models), validated for fidelity against
 the paper's HF implementation, measured for throughput, KV capacity and accuracy on Qwen3.6-35B-A3B,
 NVIDIA-Nemotron-3-Nano-30B-A3B and NVIDIA-Nemotron-3.5-Lightning-30B-A3B on GB200 (sm_100), and integrated
-into this repository next to Quest (section 4: every suite and smoke re-run on the integrated tree, Quest and
-the NVFP4 / quantization paths unchanged).
+in the development repository (not published) next to Quest (section 4: every suite and smoke re-run on the
+integrated tree, Quest and the NVFP4 / quantization paths unchanged).
 Sections: (1) the method, (2) how to use it and what it measures, (3) how it is implemented, what to watch out
-for, and what is left to do, (4) the integration into this tree and how it was verified.
+for, and what is left to do, (4) the integration and how it was verified.
 
 ---
 
@@ -244,10 +244,11 @@ above the workload's mean thinking length.
   - LCB traces are used, not GPQA / AIME traces, so the calibration text never contains an evaluated GPQA / AIME25
     problem. Table 1 also evaluates LiveCodeBench v6: 48 of its 454 problems (their seed-42 dense bf16 traces) are in
     the corpus. The calibration file stores per-band query statistics (the mean query and the mean query norm), no text.
-- **Unit tests:** `cd tests/unittest && python -m pytest _torch/kv_cache_compression -q`, run with a cwd outside the
-  source tree so that the installed package, which owns the compiled bindings, is imported. On 2026-09-28, with the
-  hole-filling mover and the streamed scorer, 194 passed and 25 were skipped (the CuTe / native tests are pinned to
-  capability (10,0)).
+- **Unit tests:** `cd tests/unittest && python -m pytest _torch/kv_cache_compression -q`, run with this checkout on
+  `PYTHONPATH` (`export PYTHONPATH=$PWD` at its root, as in
+  [`examples/jet_qsparse/README.md`](../examples/jet_qsparse/README.md) section 1), so that this tree's engine, with
+  its native build, is the one imported. On 2026-09-28, with the hole-filling mover and the streamed scorer, 194
+  passed and 25 were skipped (the CuTe / native tests are pinned to capability (10,0)).
   - The CPU subset runs on a CPU-only host without MPI: `python -m pytest --noconftest -c /dev/null --rootdir=.
     test_tri_reference_cpu.py` from that directory (15 tests, pure torch through `tri_cpu_shim.py`).
   - The paper's reference implementation (`compute_keep_indices`, the HF eviction cache) is the comparison target of
@@ -446,11 +447,11 @@ the context-side update goes through `_resize_context_history` on both the dense
 
 ---
 
-## 4. Integration into this repository (2026-09-23)
+## 4. Integration in the development repository (2026-09-23)
 
-**What was merged.** The change set was developed in a separate fork (base commit
-`0816dd81b8`, the same base as this tree's Quest commits) and applied here as a patch: 8 modified tracked files
-(`llmapi/llm_args.py`, `pyexecutor/_util.py`, `pyexecutor/resource_manager.py`,
+**What was merged.** The change set was developed in a separate fork (base commit `0816dd81b8`, the base of the
+Quest integration too) and applied as a patch to the development repository (not published), next to Quest: 8
+modified tracked files (`llmapi/llm_args.py`, `pyexecutor/_util.py`, `pyexecutor/resource_manager.py`,
 `pyexecutor/kv_cache/kv_cache_manager_v2.py`, `pyexecutor/kv_cache/mamba_cache_manager.py`,
 `kv_cache_compression/triattention/triattention.py`, the two docs) and 9 new files (the four TriAttention
 modules of 3.1, the calibration tool, three test files, this document). `git apply --check` was clean: the
@@ -593,5 +594,3 @@ gather scorer. Verified: the whole compression test directory (194 passed / 25 s
 `test_stream_scorer_matches_gather_scorer_and_reference` (D256 partial-rotary at group 6 and 8, D128 full rotary,
 D128 NoPE; three modes) and the scorer-vs-float64 test at the same geometries, plus the engine smoke with the
 streaming scorer replayed through the reference (one run at 64 x 4 warps, one at the shipped 64 x 2: 24 rows = 23 exact + 1 threshold tie, 0 mismatches each; round dumps and generated tokens identical to the gather-scorer run).
-
-

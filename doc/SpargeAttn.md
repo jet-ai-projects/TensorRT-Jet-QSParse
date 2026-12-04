@@ -1,16 +1,16 @@
 # SpargeAttn — training-free block-sparse prefill attention
 
-Status (2026-09-23): integrated into this repository next to Quest and TriAttention from a separate development
-branch (commit `b0f8afc3f8`, one commit on the same base as the other two), with two
+Status (2026-09-23): integrated in the development repository (not published) next to Quest and TriAttention from a
+separate development branch (one commit on the same base as the other two), with two
 manager fixes found during integration (section 4), unit-tested and smoke-tested on GB200 (sm_100) with
 Qwen3-1.7B, Qwen3.6-35B-A3B, NVIDIA-Nemotron-3-Nano-30B-A3B and NVIDIA-Nemotron-3.5-Lightning-30B-A3B.
 Sections: (1) the method, (2) how to use it and what it measures, (3) how it is implemented, what to watch out
 for, and what is left to do, (4) the integration and how it was verified.
 
 Status (2026-09-24): SpargeAttn is no longer developed or evaluated in this study. The integration stays as
-committed (`0422ef363a`) with two notes from the 2026-09-23 test campaign (3.3, items 5 and 6b). A faithful
-INT8 (SageAttention-1) path with the paper's calibration was built on 2026-09-24 and then reverted; section 5 keeps
-its findings.
+committed then (an internal commit, not published; its code is the `sparge/` package of this tree) with two notes from the 2026-09-23 test campaign (3.3, items 5 and
+6b). A faithful INT8 (SageAttention-1) path with the paper's calibration was built on 2026-09-24 and then reverted;
+section 5 keeps its findings.
 
 SpargeAttn is not among the methods of Table 1 (`doc/JetQSparse_results.md`).
 
@@ -265,15 +265,15 @@ the golden manifest and the API-stability reference.
 
 ---
 
-## 4. Integration into this repository (2026-09-23)
+## 4. Integration in the development repository (2026-09-23)
 
-**What was merged.** The SpargeAttn commit `b0f8afc3f8` (17 files, +2,391) applied to `main` (then at
-`defce7c443`, TriAttention committed): 11 files cleanly, 5 merged by hand where Quest and TriAttention had
-touched the same lines (`flashinfer_trtllm_gen.py` sparge exempt next to quest, `sparse/registry.py`,
-`_util.py` hybrid allowlist, `llm_args.py` class + union, `api_stability/references/llm.yaml` union), the
-golden manifest regenerated (+49/−3), pre-commit clean on every file. Two manager changes were made during
-integration: the mixed-batch selection fix and the tolerant `sparse_params` lookup (3.3, items 1-2), each
-with a unit test or covered by the existing suites.
+**What was merged.** The SpargeAttn commit (17 files, +2,391) applied to the development repository's main
+branch, which then had TriAttention committed (these development commits are not published): 11 files cleanly, 5
+merged by hand where Quest and TriAttention had touched the same lines (`flashinfer_trtllm_gen.py` sparge exempt
+next to quest, `sparse/registry.py`, `_util.py` hybrid allowlist, `llm_args.py` class + union,
+`api_stability/references/llm.yaml` union), the golden manifest regenerated (+49/−3), pre-commit clean on every
+file. Two manager changes were made during integration: the mixed-batch selection fix and the tolerant
+`sparse_params` lookup (3.3, items 1-2), each with a unit test or covered by the existing suites.
 
 **How it was verified** (an overlay environment = installed package + this tree's Quest, TriAttention and
 SpargeAttn files; one GB200):
@@ -302,9 +302,9 @@ a separate selector; the upstream ordering tests keep their expectations.
 
 ## 5. The faithful INT8 attempt, reverted (2026-09-24)
 
-None of the code described here is in the tree any more. The change set (an engine patch against `0422ef363a`, its
-scripts, the calibration JSONs and the grid's per-seed summaries) is archived outside this repository and is not
-released; the Q/K/V dumps, build copy and raw results were deleted.
+None of the code described here is in the tree any more. The change set (an engine patch against the committed
+integration, its scripts, the calibration JSONs and the grid's per-seed summaries) is archived outside this
+repository and is not released; the Q/K/V dumps, build copy and raw results were deleted.
 
 - **Why it was tried.** The paper ran every SpargeAttn experiment on SageAttention (footnote 1): INT8 Q and K
   per block (K smoothed by its sequence mean), FP16 P~V, and per-layer, per-head (theta, tau, lambda) from the

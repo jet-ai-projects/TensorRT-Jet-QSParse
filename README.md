@@ -1,3 +1,15 @@
+> **Jet-QSparse.** This `main` branch is the pinned engine of the Jet-QSparse paper, *Jet-QSparse: Accelerating Agentic
+> LLM Inference with 4-Bit Sparse Attention* (arXiv:2611.01022), on upstream TensorRT-LLM commit `0816dd81b8`.
+>
+> - The method and its options: [`doc/JetQSparse.md`](doc/JetQSparse.md).
+> - Table 1, the speed and memory results and their provenance:
+>   [`doc/JetQSparse_results.md`](doc/JetQSparse_results.md).
+> - The reproduction kit: [`examples/jet_qsparse/README.md`](examples/jet_qsparse/README.md). The calibration files
+>   Table 1 was served with are not published yet.
+> - The `trt-integrate` branch carries Jet-QSparse on current TensorRT-LLM, for pull requests to upstream.
+>
+> The rest of this README is upstream TensorRT-LLM's.
+
 <div align="center">
 
 TensorRT LLM
