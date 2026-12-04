@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-from typing import TYPE_CHECKING, Type, Union
+from typing import TYPE_CHECKING, Optional, Type, Union
 
 if TYPE_CHECKING:
     from tensorrt_llm._torch.attention.backends.interface import AttentionBackend
@@ -24,7 +24,13 @@ if TYPE_CHECKING:
 def get_sparse_attn_kv_cache_manager(
     sparse_attention_config: "SparseAttentionConfig",
     use_kv_cache_manager_v2: bool = False,
+    hybrid_base: Optional[type] = None,
 ) -> type:
+    """The KV cache manager class of a sparse algorithm.
+
+    ``hybrid_base`` is the V2 hybrid (Mamba / linear-attention) manager the model would use without sparse attention;
+    algorithms that keep the recurrent state of that manager build on it.
+    """
     from tensorrt_llm._torch.pyexecutor.kv_cache.kv_cache_manager_v2 import KVCacheManagerV2
     from tensorrt_llm._torch.pyexecutor.resource_manager import KVCacheManager
 
@@ -50,6 +56,17 @@ def get_sparse_attn_kv_cache_manager(
         return DeepseekV4CacheManager
     elif sparse_attention_config.algorithm == "minimax_m3":
         return MiniMaxM3KVCacheManagerV2
+    elif sparse_attention_config.algorithm == "jqsparse":
+        if not use_kv_cache_manager_v2:
+            raise ValueError(
+                "Jet-QSparse sparse attention requires KV cache manager V2 "
+                "(kv_cache_config.use_kv_cache_manager_v2=True)"
+            )
+        from .jqsparse import JQSparseKVCacheManagerV2, jqs_hybrid_cache_manager
+
+        if hybrid_base is not None:
+            return jqs_hybrid_cache_manager(hybrid_base)
+        return JQSparseKVCacheManagerV2
     elif sparse_attention_config.algorithm == "qsa":
         if not use_kv_cache_manager_v2:
             raise ValueError("QSA sparse attention requires KV cache manager V2")
@@ -123,6 +140,11 @@ def get_trtllm_sparse_attn_attention_backend(
         return DeepseekV4TrtllmAttention
     elif sparse_params.algorithm == "skip_softmax":
         return TrtllmAttention
+    elif sparse_params.algorithm == "jqsparse":
+        # JQSparseHooks serve every attention call; the backend installs their metadata.
+        from .jqsparse import JQSparseTrtllmAttention
+
+        return JQSparseTrtllmAttention
     elif sparse_params.algorithm == "minimax_m3":
         # The MiniMax-M3 sparse algorithm runs in Python through the
         # model-layer override; this backend exists so the standard

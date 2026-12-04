@@ -64,6 +64,28 @@ exclude = [
     "tensorrt_llm/_torch/moe/kernels/rubin/manual_mma_128dp.py",
     "tensorrt_llm/_torch/moe/kernels/rubin/rubin_contiguous_grouped_blockscaled_gemm_fused_fc12.py",
     "tensorrt_llm/grpc/openengine/_generated/**",
+    # Preserve the Jet-QSparse kernel modules and their kernel tests: they are kept byte-identical,
+    # up to import paths, with their copies in a standalone jet-qsparse package (not yet public).
+    "tensorrt_llm/_torch/attention/backends/sparse/jqsparse/bf16_blocks.py",
+    "tensorrt_llm/_torch/attention/backends/sparse/jqsparse/calibrate.py",
+    "tensorrt_llm/_torch/attention/backends/sparse/jqsparse/cute_decode.py",
+    "tensorrt_llm/_torch/attention/backends/sparse/jqsparse/cute_dsl_compat.py",
+    "tensorrt_llm/_torch/attention/backends/sparse/jqsparse/cute_kernel.py",
+    "tensorrt_llm/_torch/attention/backends/sparse/jqsparse/kernels.py",
+    "tensorrt_llm/_torch/attention/backends/sparse/jqsparse/params.py",
+    "tensorrt_llm/_torch/attention/backends/sparse/jqsparse/prefill_fp8.py",
+    "tensorrt_llm/_torch/attention/backends/sparse/jqsparse/quant.py",
+    "tensorrt_llm/_torch/attention/backends/sparse/jqsparse/rank_kernels.py",
+    "tensorrt_llm/_torch/attention/backends/sparse/jqsparse/reference.py",
+    "tensorrt_llm/_torch/attention/backends/sparse/jqsparse/select.py",
+    "tensorrt_llm/_torch/attention/backends/sparse/jqsparse/summary.py",
+    "tensorrt_llm/_torch/attention/backends/sparse/jqsparse/transform.py",
+    "tests/unittest/_torch/attention/sparse/jqsparse/test_jqs_cute.py",
+    "tests/unittest/_torch/attention/sparse/jqsparse/test_jqs_fidelity.py",
+    "tests/unittest/_torch/attention/sparse/jqsparse/test_jqs_fused.py",
+    "tests/unittest/_torch/attention/sparse/jqsparse/test_jqs_kernels.py",
+    "tests/unittest/_torch/attention/sparse/jqsparse/test_jqs_rank.py",
+    "tests/unittest/_torch/attention/sparse/jqsparse/test_jqs_summary.py",
 ]
 
 

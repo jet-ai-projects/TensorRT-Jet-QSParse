@@ -2271,6 +2271,74 @@ def test_minimax_m3_offload_schema_matches_validation(
 
 @pytest.mark.parametrize("filename", [generator.SERVE_SCHEMA, generator.DISAGG_SCHEMA])
 @pytest.mark.parametrize(
+    ("values", "valid"),
+    [
+        ({"union_blocks": 64}, True),
+        ({"union_frac": 0.05, "union_min": 16}, True),
+        ({"decode": "dense"}, True),
+        ({"budget_file": "budget.json"}, True),
+        ({"budget_file": "budget.json", "rho": 0.6}, True),
+        ({"union_blocks": 0, "budget_file": "budget.json"}, True),
+        ({"union_blocks": 64, "prefill": "fp8", "prefill_fp8_tokens": 4096}, True),
+        ({}, False),
+        ({"union_blocks": 64, "union_frac": 0.05}, False),
+        ({"union_blocks": 64, "budget_file": "budget.json"}, False),
+        ({"union_blocks": 64, "rho": 0.6}, False),
+        ({"decode": "dense", "rho": 0.6}, False),
+        ({"union_blocks": 64, "prefill_fp8_tokens": 4096}, False),
+        ({"union_blocks": 64, "prefill": "native", "prefill_fp8_scales": "scales.json"}, False),
+        ({"union_blocks": 64, "key_mean_file": ""}, False),
+    ],
+)
+def test_jqsparse_schema_matches_validation(
+    schemas: dict[str, dict], filename: str, values: dict, valid: bool
+) -> None:
+    from tensorrt_llm.llmapi.llm_args import JetQSparseAttentionConfig
+
+    sparse = {"algorithm": "jqsparse", **values}
+    assert (
+        Draft202012Validator(schemas[filename]).is_valid({"sparse_attention_config": sparse})
+        == valid
+    )
+    if valid:
+        JetQSparseAttentionConfig.model_validate(sparse)
+    else:
+        with pytest.raises(ValueError):
+            JetQSparseAttentionConfig.model_validate(sparse)
+
+
+@pytest.mark.parametrize(
+    ("values", "valid"),
+    [
+        ({}, True),
+        ({"attn_backend": "trtllm"}, True),
+        ({"kv_cache_config": {"use_kv_cache_manager_v2": "auto"}}, True),
+        ({"attn_backend": "FLASHINFER"}, False),
+        ({"max_beam_width": 2}, False),
+        ({"cache_transceiver_config": {"backend": "UCX"}}, False),
+        ({"prefill_cuda_graph_backend": "piecewise"}, False),
+        ({"kv_cache_config": {"tokens_per_block": 64}}, False),
+        ({"kv_cache_config": {"use_kv_cache_manager_v2": False}}, False),
+        ({"kv_cache_config": {"max_attention_window": [4096]}}, False),
+        ({"kv_cache_config": {"enable_swa_scratch_reuse": True}}, False),
+    ],
+)
+def test_jqsparse_launch_schema_matches_validation(
+    schemas: dict[str, dict], values: dict, valid: bool
+) -> None:
+    from tensorrt_llm.llmapi.llm_args import TorchLlmArgs
+
+    config = {"sparse_attention_config": {"algorithm": "jqsparse", "union_blocks": 64}, **values}
+    assert Draft202012Validator(schemas[generator.SERVE_SCHEMA]).is_valid(config) == valid
+    if valid:
+        TorchLlmArgs(model="dummy", skip_tokenizer_init=True, **config)
+    else:
+        with pytest.raises(ValueError):
+            TorchLlmArgs(model="dummy", skip_tokenizer_init=True, **config)
+
+
+@pytest.mark.parametrize("filename", [generator.SERVE_SCHEMA, generator.DISAGG_SCHEMA])
+@pytest.mark.parametrize(
     "config_name", ["DeepSeekSparseAttentionConfig", "DeepSeekV4SparseAttentionConfig"]
 )
 @pytest.mark.parametrize("enabled", [None, False, True])

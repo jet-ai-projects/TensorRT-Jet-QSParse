@@ -1822,6 +1822,7 @@
         "csa2",
         "dsa",
         "deepseek_v4",
+        "jqsparse",
         "minimax_m3",
         "qsa",
         "rocket",
@@ -1832,9 +1833,37 @@
       "path": "sparse_attention_config.algorithm"
     },
     {
+      "allowed_values": [
+        "none",
+        "sink_current"
+      ],
+      "capture_policy": "literal",
+      "kind": "categorical",
+      "path": "sparse_attention_config.bf16_blocks"
+    },
+    {
       "capture_policy": "list[int]",
       "kind": "value",
       "path": "sparse_attention_config.compress_ratios"
+    },
+    {
+      "allowed_values": [
+        "sparse",
+        "dense"
+      ],
+      "capture_policy": "literal",
+      "kind": "categorical",
+      "path": "sparse_attention_config.decode"
+    },
+    {
+      "allowed_values": [
+        "auto",
+        "triton",
+        "cute"
+      ],
+      "capture_policy": "literal",
+      "kind": "categorical",
+      "path": "sparse_attention_config.decode_kernels"
     },
     {
       "capture_policy": "bool",
@@ -1953,6 +1982,21 @@
       "path": "sparse_attention_config.page_size"
     },
     {
+      "allowed_values": [
+        "fmha",
+        "native",
+        "fp8"
+      ],
+      "capture_policy": "literal",
+      "kind": "categorical",
+      "path": "sparse_attention_config.prefill"
+    },
+    {
+      "capture_policy": "int",
+      "kind": "value",
+      "path": "sparse_attention_config.prefill_fp8_tokens"
+    },
+    {
       "capture_policy": "int|none",
       "kind": "value",
       "path": "sparse_attention_config.prompt_budget"
@@ -1961,6 +2005,16 @@
       "capture_policy": "int",
       "kind": "value",
       "path": "sparse_attention_config.q_split_threshold"
+    },
+    {
+      "capture_policy": "float|none",
+      "kind": "value",
+      "path": "sparse_attention_config.rho"
+    },
+    {
+      "capture_policy": "int",
+      "kind": "value",
+      "path": "sparse_attention_config.select_iters"
     },
     {
       "capture_policy": "int|none",
@@ -2034,6 +2088,21 @@
       "capture_policy": "float|int|none",
       "kind": "value",
       "path": "sparse_attention_config.topr"
+    },
+    {
+      "capture_policy": "int",
+      "kind": "value",
+      "path": "sparse_attention_config.union_blocks"
+    },
+    {
+      "capture_policy": "float",
+      "kind": "value",
+      "path": "sparse_attention_config.union_frac"
+    },
+    {
+      "capture_policy": "int",
+      "kind": "value",
+      "path": "sparse_attention_config.union_min"
     },
     {
       "capture_policy": "bool",

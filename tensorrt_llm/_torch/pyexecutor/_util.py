@@ -368,6 +368,15 @@ def get_kv_cache_manager_cls(
                 "class declares it with get_recurrent_state_spec.")
     sparse_attn_config = model_config.sparse_attention_config
     sparse_attn_algorithm = getattr(sparse_attn_config, "algorithm", None)
+    if sparse_attn_algorithm == "jqsparse":
+        if is_mla(config):
+            raise ValueError(
+                "Jet-QSparse serves GQA / MQA / MHA attention layers; "
+                "MLA models are not supported.")
+        if getattr(model_config, "is_encoder_decoder", False):
+            raise ValueError(
+                "Jet-QSparse does not support encoder-decoder models: their "
+                "cross-attention reads the KV cache with the dense kernels.")
     # An algorithm that keeps the dense KV cache, such as Skip Softmax, takes
     # the dense manager selection, including the V2 requirement for variable
     # per-layer KV geometry.
@@ -425,13 +434,15 @@ def get_kv_cache_manager_cls(
         # DSA takes the hybrid V2 manager below only when the model declares
         # the subclass that keeps the DSA indexer K cache
         # (RuntimeHooks.kv_cache_manager_cls).
-        hybrid_sparse_algorithms = (
-            "qsa", "dsa") if model_declares_manager else ("qsa", )
+        hybrid_sparse_algorithms = (("qsa", "jqsparse",
+                                     "dsa") if model_declares_manager else
+                                    ("qsa", "jqsparse"))
         if sparse_attn_algorithm in hybrid_sparse_algorithms and not use_v2:
+            algorithm_name = ("Jet-QSparse" if sparse_attn_algorithm
+                              == "jqsparse" else sparse_attn_algorithm.upper())
             raise ValueError(
-                f"{sparse_attn_algorithm.upper()} with hybrid Mamba / "
-                "linear-attention models requires use_kv_cache_manager_v2=True."
-            )
+                f"{algorithm_name} with hybrid Mamba / linear-attention models "
+                "requires use_kv_cache_manager_v2=True.")
         if (uses_sparse_kv_cache_manager
                 and sparse_attn_algorithm not in hybrid_sparse_algorithms):
             raise ValueError(
@@ -485,6 +496,12 @@ def get_kv_cache_manager_cls(
                     f"{model_name} requires KV cache manager V2. Leave "
                     "kv_cache_config.use_kv_cache_manager_v2='auto' or set it "
                     "to True.")
+            if sparse_attn_algorithm == "jqsparse":
+                # Wraps the family manager, or refuses an unsupported family.
+                return get_sparse_attn_kv_cache_manager(
+                    sparse_attn_config,
+                    use_kv_cache_manager_v2=True,
+                    hybrid_base=family_cls)
             return family_cls
 
         # Helix x speculation bookkeeping (per-token verify groups on the
@@ -614,6 +631,13 @@ def get_kv_cache_manager_cls(
         if sparse_attn_algorithm == "qsa":
             return get_sparse_attn_kv_cache_manager(
                 sparse_attn_config, use_kv_cache_manager_v2=True)
+        if sparse_attn_algorithm == "jqsparse":
+            # Jet-QSparse keeps the model manager's recurrent state and packs
+            # the attention layers' KV cache.
+            return get_sparse_attn_kv_cache_manager(
+                sparse_attn_config,
+                use_kv_cache_manager_v2=True,
+                hybrid_base=family_cls)
         return family_cls
     elif uses_sparse_kv_cache_manager:
         if sparse_attn_algorithm == "qsa":

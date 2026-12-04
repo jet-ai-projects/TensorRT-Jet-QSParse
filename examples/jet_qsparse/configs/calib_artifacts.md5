@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# md5 of the 12 Jet-QSparse calibration files Table 1 was served with, relative to JQS_CALIB_ROOT:
+#   (cd "$JQS_CALIB_ROOT" && md5sum -c <checkout>/examples/jet_qsparse/configs/calib_artifacts.md5)
+# A file with another md5 is a regenerated calibration (README.md, "Calibration files"): the same rules, not the
+# same bytes, so not an exact reproduction of the table.
+e641e2939adde97e45773f6db5cf3409  jqs_calib/qwen3.8-27b/budget.json
+0588f25e0326f7b6dac8dc3cce0335ee  qtransforms/qwen3.8-27b/mean_sel.pt
+1672b4f05cdf8f19047468315dca7dc9  s3_impl/fp8_scales/v2/qwen3.8-27b.json
+2fac46031719e10a58532b37aaf0445b  jqs_calib/qwen3.6-35b-a3b/budget.json
+2f0293338ebc2feda7166f65c78bc2f2  qtransforms/qwen3.6-35b-a3b/mean_sel.pt
+654652f7e5d2f9112e09f86cd74cfdaa  s3_impl/fp8_scales/v2/qwen3.6-35b-a3b.json
+ac1e3a26e69e20e44b2651cb17eed67e  jqs_calib/nemotron3-nano/budget.json
+a2d5998ce130dda4113dc7b6657e873c  qtransforms/nemotron3-nano/mean_sel.pt
+ec9669baf82bab853d44b0ec6eb41db7  s3_impl/fp8_scales/v2/nemotron3-nano.json
+d4e9f48b93ed957c5ba05719cd8d173e  jqs_calib/nemotron3.5-lightning/budget.json
+b65ed5e47093869e398c615ea702fca6  qtransforms/nemotron3.5-lightning/mean_sel.pt
+64c5a6b11594d29170924d5e4269bfb2  s3_impl/fp8_scales/v2/nemotron3.5-lightning.json

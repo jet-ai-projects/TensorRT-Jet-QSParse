@@ -3716,6 +3716,361 @@
       "title": "GmsConfig",
       "type": "object"
     },
+    "JetQSparseAttentionConfig": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "not": {
+            "allOf": [
+              {
+                "properties": {
+                  "union_blocks": {
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "union_blocks"
+                ]
+              },
+              {
+                "properties": {
+                  "union_frac": {
+                    "exclusiveMinimum": 0,
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "union_frac"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "anyOf": [
+              {
+                "properties": {
+                  "union_blocks": {
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "union_blocks"
+                ]
+              },
+              {
+                "properties": {
+                  "union_frac": {
+                    "exclusiveMinimum": 0,
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "union_frac"
+                ]
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "budget_file": {
+                "type": "null"
+              },
+              "rho": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "rho": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "rho"
+            ]
+          },
+          "then": {
+            "properties": {
+              "budget_file": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "budget_file"
+            ]
+          }
+        },
+        {
+          "if": {
+            "not": {
+              "properties": {
+                "decode": {
+                  "const": "dense"
+                }
+              },
+              "required": [
+                "decode"
+              ]
+            }
+          },
+          "then": {
+            "anyOf": [
+              {
+                "properties": {
+                  "union_blocks": {
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "union_blocks"
+                ]
+              },
+              {
+                "properties": {
+                  "union_frac": {
+                    "exclusiveMinimum": 0,
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "union_frac"
+                ]
+              },
+              {
+                "properties": {
+                  "budget_file": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "budget_file"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "not": {
+              "properties": {
+                "prefill": {
+                  "const": "fp8"
+                }
+              },
+              "required": [
+                "prefill"
+              ]
+            }
+          },
+          "then": {
+            "properties": {
+              "prefill_fp8_scales": {
+                "type": "null"
+              },
+              "prefill_fp8_tokens": {
+                "const": 0
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "budget_file": {
+              "not": {
+                "pattern": "^\\s*$",
+                "type": "string"
+              }
+            },
+            "key_mean_file": {
+              "not": {
+                "pattern": "^\\s*$",
+                "type": "string"
+              }
+            },
+            "prefill_fp8_scales": {
+              "not": {
+                "pattern": "^\\s*$",
+                "type": "string"
+              }
+            }
+          }
+        }
+      ],
+      "description": "Configuration for Jet-QSparse: an NVFP4 KV cache with NVFP4 QK and sparse-PV decode.\n\nEvery key and value row of the attention layers is stored as packed NVFP4\n(E2M1 codes, one E4M3 scale per 16 elements, one FP32 scale per row) in\n128-token pages. Decode either attends to every page (``decode=\"dense\"``)\nor ranks the 128-key blocks by their dense NVFP4 QK statistics and attends\nto a union of blocks per request and KV head, with the softmax renormalised\nover it (``decode=\"sparse\"``), under one budget rule: a fixed number of\nblocks (``union_blocks``), a fraction of the live blocks (``union_frac``),\nor per-head omitted-mass budgets from a calibrated table (``budget_file``\nand ``rho``). Requires the PyTorch backend with the TRTLLM attention\nbackend, KV cache manager V2 and ``kv_cache_config.tokens_per_block=128``\n(the default when it is unset).",
+      "properties": {
+        "algorithm": {
+          "const": "jqsparse",
+          "default": "jqsparse",
+          "description": "Select Jet-QSparse sparse attention.",
+          "title": "Algorithm",
+          "type": "string"
+        },
+        "bf16_blocks": {
+          "default": "none",
+          "description": "'sink_current': also keep the first block (the attention sink) and each request's current block in bf16, in a side buffer of two blocks per request slot and attention layer, and read those two blocks from it in decode and in the fmha / native prefill (an FP8-served context chunk reads the FP8 copy of every block). The side buffer is preallocated for every request slot of the KV cache manager (about 2 x max_batch_size + 1 with the overlap scheduler), so set max_batch_size accordingly. Incompatible with KV-cache block reuse.",
+          "enum": [
+            "none",
+            "sink_current"
+          ],
+          "status": "prototype",
+          "title": "Bf16 Blocks",
+          "type": "string"
+        },
+        "budget_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "JSON file with 'tau' and 'cap_tok', each [attention layers][query heads] over all of the model's query heads: per head, the omitted attention-mass budget tau0 and cap_tok, a fraction of the request's tokens that caps the head at ceil(cap_tok * tokens / 128) blocks (at least 1, at most the live blocks).",
+          "status": "prototype",
+          "telemetry": {
+            "exclude": true
+          },
+          "title": "Budget File"
+        },
+        "decode": {
+          "default": "sparse",
+          "description": "'sparse': rank the 128-key blocks and attend to the selected ones; 'dense': attend to every block of the NVFP4 cache.",
+          "enum": [
+            "sparse",
+            "dense"
+          ],
+          "status": "prototype",
+          "title": "Decode",
+          "type": "string"
+        },
+        "decode_kernels": {
+          "default": "auto",
+          "description": "Decode kernels: 'cute' = CuTe DSL tcgen05 kernels (SM100-family GPUs, head_dim % 128 == 0); 'triton' = Triton kernels; 'auto' = CuTe for head_dim 256 when available, Triton otherwise.",
+          "enum": [
+            "auto",
+            "triton",
+            "cute"
+          ],
+          "status": "prototype",
+          "title": "Decode Kernels",
+          "type": "string"
+        },
+        "key_mean_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "torch file with a key mean per attention layer and KV head, subtracted from every key before it is packed: every score of a query shifts by the same q . mu, so the exact softmax and ranking are unchanged, and the NVFP4 codes are those of the centred keys. Format: {'attn_layers': [...], 'per_layer': {ordinal: {'mu': [KV heads, head_dim], 's': None, 'hadamard_seed': None, 'rotate_v': False}}}.",
+          "status": "prototype",
+          "telemetry": {
+            "exclude": true
+          },
+          "title": "Key Mean File"
+        },
+        "prefill": {
+          "default": "fmha",
+          "description": "Context attention: 'fmha' runs the trtllm-gen context FMHA on f16 expansions of the NVFP4 cache; 'native' runs the Triton NVFP4 kernel; 'fp8' runs the trtllm-gen FP8 context attention over a transient FP8 copy of each prefilling request's K/V (the NVFP4 cache is written as with 'fmha'). Requests that get no FP8 pages run 'fmha'.",
+          "enum": [
+            "fmha",
+            "native",
+            "fp8"
+          ],
+          "status": "prototype",
+          "title": "Prefill",
+          "type": "string"
+        },
+        "prefill_fp8_scales": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "prefill='fp8': JSON with per-attention-layer power-of-two FP8 scales {'q': [...], 'k': [...], 'v': [...]} (FP8 value = x / s). None = unit scales.",
+          "status": "prototype",
+          "telemetry": {
+            "exclude": true
+          },
+          "title": "Prefill Fp8 Scales"
+        },
+        "prefill_fp8_tokens": {
+          "default": 0,
+          "description": "prefill='fp8': capacity of the transient FP8 KV arena in tokens over every attention layer, carved out of the KV-cache memory budget and rounded up to pages of 128 tokens. 0 = ceil((max_seq_len + max_num_tokens) / 128) + min(max_batch_size, 128) pages.",
+          "minimum": 0,
+          "status": "prototype",
+          "title": "Prefill Fp8 Tokens",
+          "type": "integer"
+        },
+        "rho": {
+          "anyOf": [
+            {
+              "exclusiveMaximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Attention mass to retain with budget_file: the table's budgets are mapped by tau = 1 - (1 - tau0)**s with s solved so that mean(tau) = 1 - rho. None keeps the table's own budgets.",
+          "status": "prototype",
+          "title": "Rho"
+        },
+        "select_iters": {
+          "default": 16,
+          "description": "Bisection steps of the block selection: the tau / cap_tok thresholds of the budget_file rule and the top-N threshold of the union_blocks / union_frac budgets.",
+          "exclusiveMinimum": 0,
+          "status": "prototype",
+          "title": "Select Iters",
+          "type": "integer"
+        },
+        "union_blocks": {
+          "default": 0,
+          "description": "Fixed block budget: each request and KV head attends to min(union_blocks, live blocks) blocks of 128 keys, the current block included. 0 disables it.",
+          "minimum": 0,
+          "status": "prototype",
+          "title": "Union Blocks",
+          "type": "integer"
+        },
+        "union_frac": {
+          "default": 0.0,
+          "description": "Proportional block budget: each request and KV head attends to min(max(union_min, ceil(union_frac * live blocks - 1e-4), 1), live blocks) blocks (the product in fp32). 0 disables it.",
+          "exclusiveMaximum": 1.0,
+          "minimum": 0.0,
+          "status": "prototype",
+          "title": "Union Frac",
+          "type": "number"
+        },
+        "union_min": {
+          "default": 0,
+          "description": "Lower bound, in blocks, of the union_frac budget.",
+          "minimum": 0,
+          "status": "prototype",
+          "title": "Union Min",
+          "type": "integer"
+        }
+      },
+      "title": "JetQSparseAttentionConfig",
+      "type": "object"
+    },
     "KVEventsConfig": {
       "additionalProperties": false,
       "description": "Configuration for streaming (push-based) KV cache event publishing.",
@@ -9114,6 +9469,134 @@
       }
     },
     {
+      "if": {
+        "properties": {
+          "sparse_attention_config": {
+            "properties": {
+              "algorithm": {
+                "const": "jqsparse"
+              }
+            },
+            "required": [
+              "algorithm"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "sparse_attention_config"
+        ]
+      },
+      "then": {
+        "properties": {
+          "attn_backend": {
+            "pattern": "^[Tt][Rr][Tt][Ll][Ll][Mm]$"
+          },
+          "cache_transceiver_config": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "properties": {
+                  "backend": {
+                    "type": "null"
+                  }
+                }
+              }
+            ]
+          },
+          "kv_cache_compression_config": {
+            "type": "null"
+          },
+          "kv_cache_config": {
+            "properties": {
+              "enable_swa_scratch_reuse": {
+                "not": {
+                  "const": true
+                }
+              },
+              "max_attention_window": {
+                "type": "null"
+              },
+              "tokens_per_block": {
+                "const": 128
+              },
+              "use_kv_cache_manager_v2": {
+                "not": {
+                  "const": false
+                }
+              }
+            }
+          },
+          "kv_connector_config": {
+            "type": "null"
+          },
+          "lora_config": {
+            "type": "null"
+          },
+          "max_beam_width": {
+            "anyOf": [
+              {
+                "maximum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prefill_cuda_graph_backend": {
+            "const": "disabled"
+          },
+          "speculative_config": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "sparse_attention_config": {
+            "allOf": [
+              {
+                "properties": {
+                  "algorithm": {
+                    "const": "jqsparse"
+                  }
+                },
+                "required": [
+                  "algorithm"
+                ],
+                "type": "object"
+              },
+              {
+                "properties": {
+                  "prefill": {
+                    "const": "fp8"
+                  }
+                },
+                "required": [
+                  "prefill"
+                ]
+              }
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "sparse_attention_config"
+        ]
+      },
+      "then": {
+        "properties": {
+          "pipeline_parallel_size": {
+            "maximum": 1
+          }
+        }
+      }
+    },
+    {
       "$ref": "#/$defs/DynamicEplbPrefill"
     }
   ],
@@ -10561,6 +11044,7 @@
               "csa2": "#/$defs/CSA2SparseAttentionConfig",
               "deepseek_v4": "#/$defs/DeepSeekV4SparseAttentionConfig",
               "dsa": "#/$defs/DeepSeekSparseAttentionConfig",
+              "jqsparse": "#/$defs/JetQSparseAttentionConfig",
               "minimax_m3": "#/$defs/MiniMaxM3SparseAttentionConfig",
               "qsa": "#/$defs/QSASparseAttentionConfig",
               "rocket": "#/$defs/RocketSparseAttentionConfig",
@@ -10607,6 +11091,12 @@
             },
             {
               "$ref": "#/$defs/MiniMaxM3SparseAttentionConfig",
+              "required": [
+                "algorithm"
+              ]
+            },
+            {
+              "$ref": "#/$defs/JetQSparseAttentionConfig",
               "required": [
                 "algorithm"
               ]

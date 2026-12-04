@@ -2188,6 +2188,181 @@ class SkipSoftmaxAttentionConfig(BaseSparseAttentionConfig):
                                  uses_spcompress=self.uses_spcompress)
 
 
+class JetQSparseAttentionConfig(BaseSparseAttentionConfig):
+    """Configuration for Jet-QSparse: an NVFP4 KV cache with NVFP4 QK and sparse-PV decode.
+
+    Every key and value row of the attention layers is stored as packed NVFP4
+    (E2M1 codes, one E4M3 scale per 16 elements, one FP32 scale per row) in
+    128-token pages. Decode either attends to every page (``decode="dense"``)
+    or ranks the 128-key blocks by their dense NVFP4 QK statistics and attends
+    to a union of blocks per request and KV head, with the softmax renormalised
+    over it (``decode="sparse"``), under one budget rule: a fixed number of
+    blocks (``union_blocks``), a fraction of the live blocks (``union_frac``),
+    or per-head omitted-mass budgets from a calibrated table (``budget_file``
+    and ``rho``). Requires the PyTorch backend with the TRTLLM attention
+    backend, KV cache manager V2 and ``kv_cache_config.tokens_per_block=128``
+    (the default when it is unset).
+    """
+    algorithm: Literal["jqsparse"] = Field(
+        default="jqsparse", description="Select Jet-QSparse sparse attention.")
+    decode: Literal["sparse", "dense"] = Field(
+        default="sparse",
+        status="prototype",
+        description="'sparse': rank the 128-key blocks and attend to the "
+        "selected ones; 'dense': attend to every block of the NVFP4 cache.")
+    union_blocks: NonNegativeInt = Field(
+        default=0,
+        status="prototype",
+        description="Fixed block budget: each request and KV head attends to "
+        "min(union_blocks, live blocks) blocks of 128 keys, the current block "
+        "included. 0 disables it.")
+    union_frac: float = Field(
+        default=0.0,
+        ge=0.0,
+        lt=1.0,
+        status="prototype",
+        description="Proportional block budget: each request and KV head "
+        "attends to min(max(union_min, ceil(union_frac * live blocks - 1e-4), "
+        "1), live blocks) blocks (the product in fp32). 0 disables it.")
+    union_min: NonNegativeInt = Field(
+        default=0,
+        status="prototype",
+        description="Lower bound, in blocks, of the union_frac budget.")
+    budget_file: Optional[str] = Field(
+        default=None,
+        status="prototype",
+        telemetry=False,
+        description="JSON file with 'tau' and 'cap_tok', each [attention "
+        "layers][query heads] over all of the model's query heads: per head, "
+        "the omitted attention-mass budget tau0 and cap_tok, a fraction of the "
+        "request's tokens that caps the head at ceil(cap_tok * tokens / 128) "
+        "blocks (at least 1, at most the live blocks).")
+    rho: Optional[float] = Field(
+        default=None,
+        ge=0.0,
+        lt=1.0,
+        status="prototype",
+        description="Attention mass to retain with budget_file: the table's "
+        "budgets are mapped by tau = 1 - (1 - tau0)**s with s solved so that "
+        "mean(tau) = 1 - rho. None keeps the table's own budgets.")
+    select_iters: PositiveInt = Field(
+        default=16,
+        status="prototype",
+        description="Bisection steps of the block selection: the tau / "
+        "cap_tok thresholds of the budget_file rule and the top-N threshold of "
+        "the union_blocks / union_frac budgets.")
+    key_mean_file: Optional[str] = Field(
+        default=None,
+        status="prototype",
+        telemetry=False,
+        description="torch file with a key mean per attention layer and KV "
+        "head, subtracted from every key before it is packed: every score of a "
+        "query shifts by the same q . mu, so the exact softmax and ranking are "
+        "unchanged, and the NVFP4 codes are those of the centred keys. Format: "
+        "{'attn_layers': [...], 'per_layer': {ordinal: {'mu': [KV heads, "
+        "head_dim], 's': None, 'hadamard_seed': None, 'rotate_v': False}}}.")
+    bf16_blocks: Literal["none", "sink_current"] = Field(
+        default="none",
+        status="prototype",
+        description="'sink_current': also keep the first block (the attention "
+        "sink) and each request's current block in bf16, in a side buffer of "
+        "two blocks per request slot and attention layer, and read those two "
+        "blocks from it in decode and in the fmha / native prefill (an "
+        "FP8-served context chunk reads the FP8 copy of every block). The side "
+        "buffer is preallocated for every request slot of the KV cache manager "
+        "(about 2 x max_batch_size + 1 with the overlap scheduler), so set "
+        "max_batch_size accordingly. Incompatible with KV-cache block reuse.")
+    prefill: Literal["fmha", "native", "fp8"] = Field(
+        default="fmha",
+        status="prototype",
+        description="Context attention: 'fmha' runs the trtllm-gen context "
+        "FMHA on f16 expansions of the NVFP4 cache; 'native' runs the Triton "
+        "NVFP4 kernel; 'fp8' runs the trtllm-gen FP8 context attention over a "
+        "transient FP8 copy of each prefilling request's K/V (the NVFP4 cache "
+        "is written as with 'fmha'). Requests that get no FP8 pages run 'fmha'."
+    )
+    prefill_fp8_tokens: NonNegativeInt = Field(
+        default=0,
+        status="prototype",
+        description="prefill='fp8': capacity of the transient FP8 KV arena in "
+        "tokens over every attention layer, carved out of the KV-cache memory "
+        "budget and rounded up to pages of 128 tokens. 0 = ceil((max_seq_len + "
+        "max_num_tokens) / 128) + min(max_batch_size, 128) pages.")
+    prefill_fp8_scales: Optional[str] = Field(
+        default=None,
+        status="prototype",
+        telemetry=False,
+        description="prefill='fp8': JSON with per-attention-layer power-of-two "
+        "FP8 scales {'q': [...], 'k': [...], 'v': [...]} (FP8 value = x / s). "
+        "None = unit scales.")
+    decode_kernels: Literal["auto", "triton", "cute"] = Field(
+        default="auto",
+        status="prototype",
+        description="Decode kernels: 'cute' = CuTe DSL tcgen05 kernels "
+        "(SM100-family GPUs, head_dim % 128 == 0); 'triton' = Triton kernels; "
+        "'auto' = CuTe for head_dim 256 when available, Triton otherwise.")
+
+    @model_validator(mode="after")
+    def validate_budget(self) -> "JetQSparseAttentionConfig":
+        if self.union_blocks and self.union_frac:
+            raise ValueError(
+                "Jet-QSparse union_blocks and union_frac are mutually exclusive"
+            )
+        static = bool(self.union_blocks or self.union_frac)
+        if static and (self.budget_file is not None or self.rho is not None):
+            raise ValueError(
+                "Jet-QSparse budget_file / rho apply without union_blocks and "
+                "union_frac")
+        if self.rho is not None and self.budget_file is None:
+            raise ValueError("Jet-QSparse rho needs a budget_file")
+        if self.decode == "sparse" and not static and self.budget_file is None:
+            raise ValueError(
+                "Jet-QSparse decode='sparse' needs a budget: union_blocks, "
+                "union_frac or budget_file")
+        if self.prefill != "fp8" and (self.prefill_fp8_tokens
+                                      or self.prefill_fp8_scales is not None):
+            raise ValueError(
+                "Jet-QSparse prefill_fp8_tokens and prefill_fp8_scales apply "
+                "to prefill='fp8' only")
+        for name in ("budget_file", "key_mean_file", "prefill_fp8_scales"):
+            path = getattr(self, name)
+            if path is not None and not path.strip():
+                raise ValueError(
+                    f"Jet-QSparse {name} must be a file path; leave it unset "
+                    "for none")
+        return self
+
+    def supports_backend(self, backend: str) -> bool:
+        return backend == "pytorch"
+
+    def to_sparse_params(self, **kwargs):
+        from tensorrt_llm._torch.attention.backends.sparse.jqsparse import \
+            JQSparseParams
+
+        return JQSparseParams(
+            decode=self.decode,
+            prefill=self.prefill,
+            prefill_fp8_tokens=self.prefill_fp8_tokens,
+            prefill_fp8_scales=self.prefill_fp8_scales,
+            prefill_fp8_mode="dual" if self.prefill == "fp8" else "convert",
+            decode_kernels=self.decode_kernels,
+            budget_file=self.budget_file,
+            rho=self.rho,
+            union_blocks=self.union_blocks,
+            union_frac=self.union_frac,
+            union_min=self.union_min,
+            select_iters=self.select_iters,
+            transform_file=self.key_mean_file,
+            bf16_blocks=self.bf16_blocks,
+        )
+
+    def to_sparse_metadata_params(self, **kwargs):
+        from tensorrt_llm._torch.attention.backends.sparse.jqsparse import \
+            JQSparseMetadataParams
+
+        return JQSparseMetadataParams(prefill=self.prefill)
+
+
 class MoeWarmupPlacementConfig(StrictBaseModel):
     """Expert placement learned online from a server's own traffic, in bounded swap rounds.
 
@@ -5976,6 +6151,7 @@ SparseAttentionConfig: TypeAlias = Annotated[
         CSA2SparseAttentionConfig,
         SkipSoftmaxAttentionConfig,
         MiniMaxM3SparseAttentionConfig,
+        JetQSparseAttentionConfig,
     ],
     Field(discriminator="algorithm"),
 ]
@@ -10761,6 +10937,71 @@ class TorchLlmArgs(BaseLlmArgs):
             raise ValueError(
                 "ray_placement_config is only supported with orchestrator_type='ray'"
             )
+        return self
+
+    @model_validator(mode='after')
+    def validate_jqsparse(self) -> 'TorchLlmArgs':
+        """Validate the Jet-QSparse requirements on the other LLM args.
+
+        Jet-QSparse serves its layers on the TRTLLM attention backend from KV
+        cache manager V2 with 128-token pages (an unset tokens_per_block
+        defaults to 128 and 'auto' selects V2). Every cached block stays
+        addressable (no attention window, SWA scratch reuse or KV-cache
+        compression), each request decodes one token per step without LoRA,
+        and the packed NVFP4 pages are not exchanged with a disaggregated peer
+        or a KV connector. Its FP8 prefill is driven by per-chunk scheduler
+        hooks that pipeline parallelism neither orders nor runs on every rank.
+        """
+        cfg = self.sparse_attention_config
+        if not isinstance(cfg, JetQSparseAttentionConfig):
+            return self
+        kv_cache_config = self.kv_cache_config
+        if kv_cache_config.use_kv_cache_manager_v2 is False:
+            raise ValueError(
+                "Jet-QSparse requires kv_cache_config.use_kv_cache_manager_v2")
+        unsupported = []
+        if self.attn_backend.upper() != "TRTLLM":
+            unsupported.append(f"attn_backend={self.attn_backend!r}")
+        if self.speculative_config is not None:
+            unsupported.append("speculative_config")
+        if self.max_beam_width is not None and self.max_beam_width > 1:
+            unsupported.append("max_beam_width > 1 (beam search)")
+        if self.lora_config is not None:
+            unsupported.append("lora_config")
+        if self.kv_cache_compression_config is not None:
+            unsupported.append("kv_cache_compression_config")
+        if (self.cache_transceiver_config is not None
+                and self.cache_transceiver_config.backend is not None):
+            unsupported.append(
+                "cache_transceiver_config (disaggregated serving)")
+        if self.kv_connector_config is not None:
+            unsupported.append("kv_connector_config")
+        if kv_cache_config.max_attention_window is not None:
+            unsupported.append("kv_cache_config.max_attention_window")
+        if kv_cache_config.enable_swa_scratch_reuse:
+            unsupported.append("kv_cache_config.enable_swa_scratch_reuse")
+        if self.prefill_cuda_graph_backend != PrefillCudaGraphBackend.DISABLED:
+            unsupported.append(
+                f"prefill CUDA graphs (prefill_cuda_graph_backend="
+                f"'{self.prefill_cuda_graph_backend.value}')")
+        if unsupported:
+            raise ValueError("Jet-QSparse does not support: " +
+                             ", ".join(unsupported))
+        if ("tokens_per_block" in kv_cache_config.model_fields_set
+                and kv_cache_config.tokens_per_block != 128):
+            raise ValueError(
+                "Jet-QSparse requires kv_cache_config.tokens_per_block=128 (one "
+                "page per 128-key selection block), got "
+                f"{kv_cache_config.tokens_per_block}")
+        if cfg.prefill == "fp8" and self.pipeline_parallel_size > 1:
+            raise ValueError(
+                "Jet-QSparse prefill='fp8' does not support pipeline "
+                f"parallelism (pipeline_parallel_size="
+                f"{self.pipeline_parallel_size}); use prefill='fmha'")
+        if kv_cache_config.use_kv_cache_manager_v2 == "auto":
+            kv_cache_config.use_kv_cache_manager_v2 = True
+        if "tokens_per_block" not in kv_cache_config.model_fields_set:
+            kv_cache_config.tokens_per_block = 128
         return self
 
     @model_validator(mode='after')

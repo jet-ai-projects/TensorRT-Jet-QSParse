@@ -259,6 +259,44 @@ def _launch_rules() -> list[dict]:
                 }
             },
         },
+        *_jqsparse_launch_rules(),
+    ]
+
+
+def _jqsparse_launch_rules() -> list[dict]:
+    """``if``/``then`` rules mirroring ``TorchLlmArgs.validate_jqsparse()`` for the values the YAML sets."""
+    jqs = {"type": "object", **_is_set_to("algorithm", {"const": "jqsparse"})}
+    jqs_fp8 = {"type": "object", "allOf": [jqs, _is_set_to("prefill", {"const": "fp8"})]}
+    return [
+        {
+            "if": _is_set_to("sparse_attention_config", jqs),
+            "then": {
+                "properties": {
+                    "attn_backend": {"pattern": "^[Tt][Rr][Tt][Ll][Ll][Mm]$"},
+                    "speculative_config": {"type": "null"},
+                    "max_beam_width": {"anyOf": [{"maximum": 1}, {"type": "null"}]},
+                    "lora_config": {"type": "null"},
+                    "kv_cache_compression_config": {"type": "null"},
+                    "kv_connector_config": {"type": "null"},
+                    "cache_transceiver_config": {
+                        "anyOf": [{"type": "null"}, {"properties": {"backend": {"type": "null"}}}]
+                    },
+                    "prefill_cuda_graph_backend": {"const": "disabled"},
+                    "kv_cache_config": {
+                        "properties": {
+                            "use_kv_cache_manager_v2": {"not": {"const": False}},
+                            "tokens_per_block": {"const": 128},
+                            "max_attention_window": {"type": "null"},
+                            "enable_swa_scratch_reuse": {"not": {"const": True}},
+                        }
+                    },
+                }
+            },
+        },
+        {
+            "if": _is_set_to("sparse_attention_config", jqs_fp8),
+            "then": {"properties": {"pipeline_parallel_size": {"maximum": 1}}},
+        },
     ]
 
 
@@ -579,6 +617,40 @@ def _serve_schema() -> dict:
                 "required": ["implementation"],
             },
         }
+    ]
+    # Mirror JetQSparseAttentionConfig.validate_budget(), including defaults when fields are omitted.
+    jqs = schema["$defs"]["JetQSparseAttentionConfig"]
+    fixed = _is_set_to("union_blocks", {"type": "integer", "minimum": 1})
+    frac = _is_set_to("union_frac", {"type": "number", "exclusiveMinimum": 0})
+    jqs["allOf"] = [
+        {"not": {"allOf": [fixed, frac]}},
+        {
+            "if": {"anyOf": [fixed, frac]},
+            "then": {"properties": {"budget_file": {"type": "null"}, "rho": {"type": "null"}}},
+        },
+        {
+            "if": _is_set_to("rho", {"type": "number"}),
+            "then": _is_set_to("budget_file", {"type": "string"}),
+        },
+        {
+            "if": {"not": _is_set_to("decode", {"const": "dense"})},
+            "then": {"anyOf": [fixed, frac, _is_set_to("budget_file", {"type": "string"})]},
+        },
+        {
+            "if": {"not": _is_set_to("prefill", {"const": "fp8"})},
+            "then": {
+                "properties": {
+                    "prefill_fp8_tokens": {"const": 0},
+                    "prefill_fp8_scales": {"type": "null"},
+                }
+            },
+        },
+        {
+            "properties": {
+                name: {"not": {"type": "string", "pattern": "^\\s*$"}}
+                for name in ("budget_file", "key_mean_file", "prefill_fp8_scales")
+            }
+        },
     ]
     # Offload sizing requires enablement on every backend that exposes the pair.
     for config in schema["$defs"].values():

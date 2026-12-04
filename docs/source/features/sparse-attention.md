@@ -215,6 +215,7 @@ selector, runtime metadata, cache management, and attention implementation.
 | `csa2` | `CSA2SparseAttentionConfig` | Sliding-window attention plus compressed history with shared KV/index sources | TRTLLM, with hardware-selected Flash helpers | DeepSeek-V4.1 |
 | `minimax_m3` | `MiniMaxM3SparseAttentionConfig` | Learned block selection followed by sparse GQA | Dedicated Triton or packaged block-sparse implementation | MiniMax-M3 sparse layers |
 | `skip_softmax` | `SkipSoftmaxAttentionConfig` | Dynamically skips eligible softmax work inside the FMHA kernel | TRTLLM | Existing full-attention models with calibrated or direct thresholds |
+| `jqsparse` | `JetQSparseAttentionConfig` | NVFP4 KV cache; decode ranks 128-token blocks by dense NVFP4 QK and attends to a fixed, proportional or calibrated block budget | Dedicated Triton and CuTe DSL kernels, through the TRTLLM backend | Training-free long-context decode of GQA models, with an NVFP4 KV cache |
 
 These configs are supported only by the PyTorch execution backend. The
 "attention implementation" column refers to the attention kernel/backend used
@@ -222,13 +223,13 @@ inside that execution backend.
 
 ### Capability Comparison
 
-| Capability | RocketKV | DSA | DeepSeek-V4 | CSA2 | MiniMax-M3 | Skip Softmax |
-|---|---:|---:|---:|---:|---:|---:|
-| Sparse prefill computation | No | Yes | Yes | Yes | Yes | Yes |
-| Sparse decode computation | Yes | Yes | Yes | Yes | Yes | Yes |
-| Reduces retained main KV history | Yes | No | Yes, through model-native compression | Yes, through model-native compression | No | No |
-| Requires a model-trained selector | No | Yes | Yes | Yes | Yes | No |
-| Selection granularity | Token eviction and pages | Tokens | Compressed entries | Compressed entries | Blocks | Kernel tiles |
+| Capability | RocketKV | DSA | DeepSeek-V4 | CSA2 | MiniMax-M3 | Skip Softmax | Jet-QSparse |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Sparse prefill computation | No | Yes | Yes | Yes | Yes | Yes | No |
+| Sparse decode computation | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
+| Reduces retained main KV history | Yes | No | Yes, through model-native compression | Yes, through model-native compression | No | No | No; stores it in NVFP4 |
+| Requires a model-trained selector | No | Yes | Yes | Yes | Yes | No | No |
+| Selection granularity | Token eviction and pages | Tokens | Compressed entries | Compressed entries | Blocks | Kernel tiles | Blocks (128 tokens) |
 
 "No" for RocketKV prefill means that prompt attention is still computed
 densely. RocketKV selects which prompt KV entries to retain, so it reduces cache
@@ -613,6 +614,118 @@ that import NumExpr before TRT-LLM must configure it before process startup.
 
 Skip Softmax Attention requires the TRTLLM attention backend. Other attention
 backends do not apply it.
+
+#### Jet-QSparse
+
+[Jet-QSparse](https://arxiv.org/abs/2611.01022) is a training-free method for
+the decode phase of long-context GQA models. The KV cache of every attention
+layer holds packed NVFP4 rows: per token and KV head, the K row and the V row
+each take `head_dim / 2` bytes of E2M1 codes, one E4M3 scale per 16 elements
+and one FP32 scale (148 bytes at `head_dim` 256 instead of 512 bytes of BF16),
+so the same memory holds up to about 3.4 times the tokens. Fixed reservations
+(the recurrent state of hybrid models, the FP8 prefill arena) lower the ratio
+of the KV pool: the paper measures 2.58-2.76 times on its Qwen models. A decode
+step computes the NVFP4 QK statistics of every 128-token block, selects blocks
+per request and KV head, and runs PV over the selected blocks only, with the
+softmax renormalised over them (`decode="sparse"`), or attends to every block
+(`decode="dense"`). The selection follows one budget rule:
+
+| Rule | Settings | Blocks attended per request and KV head |
+|---|---|---|
+| Fixed | `union_blocks=N` | `min(N, live blocks)` |
+| Proportional | `union_frac=f`, `union_min=m` | `min(max(m, ceil(f * live blocks), 1), live blocks)` (the product in FP32, with a 1e-4 tolerance) |
+| Calibrated | `budget_file`, `rho` | The union over the group's query heads of the blocks outside each head's omitted-mass budget `tau`, each head capped at `ceil(cap_tok * tokens / 128)` blocks (`cap_tok` is a fraction of the request's tokens) |
+
+The current block is always attended. Prefill attends densely to the NVFP4
+cache, through the trtllm-gen context FMHA on f16 expansions of the NVFP4
+values (`prefill="fmha"`, the default), the Triton NVFP4 kernel
+(`prefill="native"`), or the trtllm-gen FP8 context attention over a transient
+FP8 copy of each prefilling request's K/V (`prefill="fp8"`, carved out of the
+KV-cache memory budget).
+
+```python
+from tensorrt_llm import LLM, SamplingParams
+from tensorrt_llm.llmapi import JetQSparseAttentionConfig, KvCacheConfig
+
+llm = LLM(
+    model="<path_or_hf_id>",
+    max_batch_size=64,
+    sparse_attention_config=JetQSparseAttentionConfig(
+        union_blocks=64,
+        bf16_blocks="sink_current",
+        prefill="fp8",
+    ),
+    kv_cache_config=KvCacheConfig(
+        tokens_per_block=128,
+        enable_block_reuse=False,
+    ),
+)
+outputs = llm.generate(["To be or not to be..."], SamplingParams(max_tokens=128))
+```
+
+```yaml
+max_batch_size: 64
+sparse_attention_config:
+  algorithm: jqsparse
+  union_blocks: 64
+  bf16_blocks: sink_current
+  prefill: fp8
+kv_cache_config:
+  tokens_per_block: 128
+  enable_block_reuse: false
+```
+
+Further options:
+
+- `bf16_blocks="sink_current"` also keeps the first block (the attention sink)
+  and each request's current block in BF16 and reads those two blocks from the
+  BF16 copy in decode and in the `fmha` / `native` prefill (an FP8-served
+  context chunk reads its FP8 copy). The BF16 side buffer is preallocated when
+  the KV cache manager is built, for every request slot of the manager (about
+  2 x `max_batch_size` + 1 with the default overlap scheduler, about
+  `max_batch_size` + 1 without it): per slot and attention layer, 2 blocks x
+  (K and V) x KV heads x 128 tokens x `head_dim` x 2 bytes. On Qwen3.8-27B
+  (16 attention layers, 4 KV heads, `head_dim` 256) that is 16 MiB per slot:
+  about 64 GiB at the default `max_batch_size` of 2048 (4,097 slots) and about
+  2 GiB at `max_batch_size` 64 (129 slots). Set `max_batch_size` accordingly,
+  as the examples above do.
+- `key_mean_file` subtracts a calibrated per-layer, per-KV-head key mean before
+  the keys are packed: every score of a query shifts by the same amount, so the
+  exact softmax is unchanged, and the NVFP4 codes are those of the centred keys.
+- `prefill_fp8_scales` sets per-layer power-of-two FP8 scales of the FP8
+  prefill (unit scales by default).
+- `decode_kernels` selects the CuTe DSL decode kernels (`cute`, SM100-family
+  GPUs, `head_dim` a multiple of 128) or the Triton kernels (`triton`);
+  `auto` uses CuTe for `head_dim` 256 when available.
+
+Requirements and limits:
+
+- The PyTorch backend with the TRTLLM attention backend, KV cache manager V2
+  and `tokens_per_block=128` (one page per selection block; the default when
+  `tokens_per_block` is unset). The KV-cache dtype is the model's BF16 or FP16;
+  the method packs it itself.
+- Dense GQA, MQA or MHA attention with a causal mask, at most 16 query heads
+  per KV head, RoPE applied before the attention backend and `head_dim` 64,
+  128 or 256 (128 or 256 for the CuTe DSL decode kernels), including the
+  attention layers of Nemotron-H and Qwen3.5 / Qwen3-Next hybrid models. MLA,
+  encoder-decoder (cross-attention) and chunked-attention models are not
+  supported.
+- One token per generation request: speculative decoding and beam search are
+  not supported. Sliding-window attention (`max_attention_window`), SWA scratch
+  reuse, KV-cache compression, attention sinks and LoRA are not supported.
+- KV-cache connectors, disaggregated serving and prefill CUDA graphs
+  (`prefill_cuda_graph_backend`) are not supported; decode CUDA graphs,
+  including padding, are. `bf16_blocks` cannot be combined with KV-cache block
+  reuse. `prefill="fp8"` disables its FP8 arena under block reuse and does not
+  support pipeline parallelism.
+- Every kernel needs a Blackwell GPU (the E2M1 conversion uses
+  `cvt.rn.f16x2.e2m1x2`). The trtllm-gen prefill (`prefill="fmha"`, the
+  default, and `prefill="fp8"`) and the CuTe DSL decode kernels need an
+  SM100-family GPU. The kernels were validated on GB300 (SM103).
+
+The [Jet-QSparse kit](source:examples/jet_qsparse/README.md) benchmarks the
+decode speed and KV-pool size of the paper's configurations and writes their
+`trtllm-serve` configuration.
 
 ## Usage with trtllm-bench and trtllm-serve
 

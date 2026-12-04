@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# Jet-QSparse, rho = 0.40: the tau / cap rule over the model's budget table.
+# The final method: NVFP4 KV cache, dense NVFP4 QK over every key, sparse PV; key mean (key_mean_file),
+# block 0 and the current block in bf16 (sink_current), FP8 prefill (dual mode), CuTe decode kernels.
+# bench.py and serve_config.py fill in the calibration-file root and the model key.
+sparse_attention_config:
+  algorithm: jqsparse
+  decode: sparse
+  budget_file: __CALIB__/jqs_calib/__MODEL__/budget.json
+  rho: 0.40
+  key_mean_file: __CALIB__/qtransforms/__MODEL__/mean_sel.pt
+  bf16_blocks: sink_current
+  prefill: fp8
+  prefill_fp8_scales: __CALIB__/s3_impl/fp8_scales/v2/__MODEL__.json
+  decode_kernels: cute

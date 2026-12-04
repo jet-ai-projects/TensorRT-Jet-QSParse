@@ -148,6 +148,7 @@ _MLA_HOOK_MODULE_PATHS = {
     "deepseek_v4": ".deepseek_v4.module",
 }
 _ATTENTION_HOOK_MODULE_PATHS = {
+    "jqsparse": ".jqsparse.module",
     "qsa": ".qsa.module",
     "rocket": ".rocket.module",
 }

@@ -758,6 +758,7 @@ def test_collect_llm_api_config_captures_sparse_algorithm_for_every_arm():
         CSA2SparseAttentionConfig,
         DeepSeekSparseAttentionConfig,
         DeepSeekV4SparseAttentionConfig,
+        JetQSparseAttentionConfig,
         MiniMaxM3SparseAttentionConfig,
         QSASparseAttentionConfig,
         RocketSparseAttentionConfig,
@@ -773,6 +774,7 @@ def test_collect_llm_api_config_captures_sparse_algorithm_for_every_arm():
         RocketSparseAttentionConfig(),
         SkipSoftmaxAttentionConfig(),
         MiniMaxM3SparseAttentionConfig(),
+        JetQSparseAttentionConfig(union_blocks=64),
     )
     expected = {config.algorithm for config in configs}
     entry = next(
